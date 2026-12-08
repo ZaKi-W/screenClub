@@ -18,6 +18,7 @@ import {
 	pickExtremeDims,
 	resolveAspectRatioValue,
 } from "@/lib/ai-edition/document/outputFormat";
+import { performanceBaseline } from "@/lib/ai-edition/perf/performanceBaseline";
 import type { AxcutDocument } from "@/lib/ai-edition/schema";
 import { getEditorSettings } from "@/lib/ai-edition/store/editorSettings";
 import { resolveClipSourceEndSec } from "@/lib/ai-edition/timeline/clipDuration";
@@ -304,6 +305,8 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					estimatedTimeRemaining,
 				});
 			});
+			let finishFailure: (() => void) | null = null;
+			let finishCancellation: (() => void) | null = null;
 			try {
 				const sceneJson = JSON.stringify(buildSceneDescription(document));
 				const outDims = tierOutputDims();
@@ -318,6 +321,9 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 				if (clips.length === 0) {
 					throw new Error(t("exportDialog.nothingToExport"));
 				}
+				const finishSuccess = performanceBaseline.measure("nativeExport.successMs");
+				finishFailure = performanceBaseline.measure("nativeExport.failureMs");
+				finishCancellation = performanceBaseline.measure("nativeExport.cancelledMs");
 				const stats =
 					format === "gif"
 						? await exportGifNative(clips, pickedPath, sceneJson, {
@@ -335,6 +341,11 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 								bitrate: outDims.bitrate,
 								codec,
 							});
+				finishSuccess();
+				// UI work below is outside the native operation and must not be
+				// misclassified as a failed export after a successful native return.
+				finishFailure = null;
+				finishCancellation = null;
 				setSavedPath(pickedPath);
 				setPhase("done");
 				toast.success(t("exportDialog.exportedVideo"), {
@@ -352,6 +363,8 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					},
 				});
 			} catch (err) {
+				if (err instanceof Error && err.name === "AbortError") finishCancellation?.();
+				else finishFailure?.();
 				setError(err instanceof Error ? err.message : String(err));
 				setPhase("error");
 				toast.error(t("exportDialog.exportFailed"), {

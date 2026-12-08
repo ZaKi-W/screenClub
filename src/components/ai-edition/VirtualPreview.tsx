@@ -5,6 +5,8 @@ import {
 	MAX_NATIVE_PLAYBACK_RATE,
 } from "@/components/video-editor/types";
 import { resolvePlaybackSegments } from "@/lib/ai-edition/document/timeline";
+import { performanceBaseline } from "@/lib/ai-edition/perf/performanceBaseline";
+import { observePreviewVideo } from "@/lib/ai-edition/perf/previewBaseline";
 import { noteUiProbePreviewFrame } from "@/lib/ai-edition/perf/uiFrameProbe";
 import type { AxcutClip, AxcutTrimRange, AxcutZoomRegion } from "@/lib/ai-edition/schema";
 import { usePreviewPerformancePolicy } from "@/lib/ai-edition/store/previewPerformance";
@@ -119,6 +121,11 @@ export function VirtualPreview({
 	const videoFrameRef = useRef<HTMLDivElement | null>(null);
 
 	const isProgrammaticSeekRef = useRef(false);
+	const measuredSeekRef = useRef<{
+		assetId: string;
+		sourceTimeSec: number;
+		finish: () => void;
+	} | null>(null);
 	const pendingSeekRef = useRef<{ sourceTimeSec: number; play: boolean } | null>(null);
 	// Which clip the rAF tick below believes is currently playing — set
 	// whenever a seek unambiguously resolves one (via locateVirtualPosition,
@@ -210,6 +217,15 @@ export function VirtualPreview({
 			raf = window.requestAnimationFrame(tick);
 		};
 		const tick = () => {
+			// CPU work and DOM/clock submissions only; Chromium paints asynchronously.
+			const finishSubmission = performanceBaseline.measure("preview.visualSubmitCpuMs");
+			try {
+				tickWork();
+			} finally {
+				finishSubmission();
+			}
+		};
+		const tickWork = () => {
 			raf = 0;
 			if (disposed) return;
 			const v = videoRef.current;
@@ -427,6 +443,20 @@ export function VirtualPreview({
 		return () => onVideoElement?.(null);
 	}, [onVideoElement, activeSourceKey]);
 
+	// Diagnostic callbacks never drive presentation or create another decoder.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: observe the keyed video on source swap.
+	useEffect(() => {
+		const video = videoRef.current;
+		if (video) return observePreviewVideo(video);
+	}, [activeSourceKey]);
+	useEffect(
+		() =>
+			performanceBaseline.subscribe(() => {
+				measuredSeekRef.current = null;
+			}),
+		[],
+	);
+
 	const updateVirtualTime = useCallback(
 		(nextTimeSec: number) => {
 			virtualTimeSecRef.current = nextTimeSec;
@@ -592,6 +622,34 @@ export function VirtualPreview({
 	seekToSourceTimeRef.current = seekToSourceTime;
 	useEffect(() => {
 		if (!seekTarget) return;
+		// A newer user request supersedes the old measurement, just as it supersedes
+		// the video seek. Asset switches include waiting for the new source metadata.
+		performanceBaseline.record("interaction.seekRequests", 1);
+		if (measuredSeekRef.current) performanceBaseline.record("interaction.seekSuperseded", 1);
+		measuredSeekRef.current = null;
+		if (performanceBaseline.enabled) {
+			const position = seekTarget.isSource
+				? null
+				: locateVirtualPositionIndexed(virtualTimelineIndexRef.current, seekTarget.timeSec);
+			const assetId = seekTarget.isSource
+				? videoSourcesRef.current[sourceIndexRef.current]?.id
+				: position?.clip.assetId;
+			const sourceTimeSec = seekTarget.isSource ? seekTarget.timeSec : position?.sourceTimeSec;
+			const video = videoRef.current;
+			// The existing seek skips changes <=10ms. Such a request has no seeked event.
+			if (
+				assetId &&
+				sourceTimeSec !== undefined &&
+				(assetId !== videoSourcesRef.current[sourceIndexRef.current]?.id ||
+					(video && (video.seeking || Math.abs(video.currentTime - sourceTimeSec) > 0.01)))
+			) {
+				measuredSeekRef.current = {
+					assetId,
+					sourceTimeSec,
+					finish: performanceBaseline.measure("interaction.seekToSeekedMs"),
+				};
+			}
+		}
 		if (seekTarget.isSource) {
 			seekToSourceTimeRef.current(seekTarget.timeSec);
 		} else {
@@ -626,7 +684,17 @@ export function VirtualPreview({
 							onPlay={(event) => publishPlaybackState(event.currentTarget)}
 							onPause={(event) => publishPlaybackState(event.currentTarget)}
 							onRateChange={(event) => publishPlaybackState(event.currentTarget)}
-							onSeeked={(event) => publishPlaybackState(event.currentTarget)}
+							onSeeked={(event) => {
+								const measurement = measuredSeekRef.current;
+								if (
+									measurement?.assetId === activeSource.id &&
+									Math.abs(event.currentTarget.currentTime - measurement.sourceTimeSec) <= 0.05
+								) {
+									measurement.finish();
+									measuredSeekRef.current = null;
+								}
+								publishPlaybackState(event.currentTarget);
+							}}
 							onLoadedMetadata={(e) => {
 								setLoadState("ready");
 								publishPlaybackState(e.currentTarget);
@@ -671,6 +739,7 @@ export function VirtualPreview({
 								// next sourceIndex will seekToVirtualTime right back into
 								// the same failed asset, looping. Fail the preview.
 								pendingSeekRef.current = null;
+								measuredSeekRef.current = null;
 								setLoadState("error");
 								// An 'error' doesn't itself fire 'pause', so make sure the shell's
 								// transport state (single source of truth, see NewEditorShell's
