@@ -92,7 +92,8 @@
 			"media": "Media",
 			"edit": "Modifica",
 			"rec": "Registra"
-		}
+		},
+		"recordScreen": "Registra"
 	},
 	"aspectRatio": {
 		"label": "Proporzioni",

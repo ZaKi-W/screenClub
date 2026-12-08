@@ -92,7 +92,8 @@
 			"media": "Médias",
 			"edit": "Édition",
 			"rec": "Enregistrement"
-		}
+		},
+		"recordScreen": "Enregistrer"
 	},
 	"aspectRatio": {
 		"label": "Format",

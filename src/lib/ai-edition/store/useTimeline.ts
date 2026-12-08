@@ -23,6 +23,14 @@ import {
 import type { AxcutClipCropRegion, AxcutDocument } from "../schema";
 import { probeVideoDimensions, probeVideoDuration } from "../timeline/duration";
 import {
+	clampTilt3DAngles,
+	clampTilt3DScale,
+	clampTilt3DTranslate,
+	normalizeTilt3DConfig,
+	type Tilt3DConfig,
+	type Tilt3DRegion,
+} from "../timeline/tilt3d";
+import {
 	anchorRegionsWithDerivedMs,
 	dropPillsByIds,
 	replacePillSpan,
@@ -30,6 +38,7 @@ import {
 } from "../timeline/timelineMap";
 import { dropTrimPillsByIds, resolveTimelineSpanToTrim } from "../timeline/trim-mapping";
 import type { AutoZoomSuggestion } from "../timeline/zoom-suggestions";
+import { getEditorSettings } from "./editorSettings";
 import { useProjectStore } from "./projectStore";
 
 // How long a region lasts when the caller doesn't say. Direct timeline gestures
@@ -199,7 +208,7 @@ export function useTimeline() {
 						endMs,
 						depth: 3,
 						focus: { cx: 0.5, cy: 0.5 },
-						focusMode: "manual" as const,
+						focusMode: "auto" as const,
 					},
 				],
 				document.timeline.clips,
@@ -392,6 +401,51 @@ export function useTimeline() {
 				},
 			};
 			await saveDocument(next);
+		},
+		[document, saveDocument],
+	);
+
+	const addTilt3D = useCallback(
+		async (
+			durationSec = DEFAULT_NEW_REGION_SEC,
+			startSec = playheadSec(),
+			overrides?: Partial<Tilt3DConfig>,
+		) => {
+			if (!document) return null;
+			const timeMs = Math.round(finiteSec(startSec) * 1000);
+			const endMs = timeMs + Math.round(durationSec * 1000);
+			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = (legacy.tilt3DRegions as Tilt3DRegion[]) ?? [];
+			const baseConfig = getEditorSettings(document).defaultTilt3D;
+			const config = normalizeTilt3DConfig({ ...baseConfig, ...overrides });
+			const anchored = anchorRegionsWithDerivedMs(
+				[
+					{
+						id: createId("tilt3d"),
+						startMs: timeMs,
+						endMs,
+						...config,
+					},
+				],
+				document.timeline.clips,
+				() => createId("tilt3d"),
+			);
+			if (anchored.length === 0) return null;
+			const next: AxcutDocument = {
+				...document,
+				legacyEditor: {
+					...legacy,
+					tilt3DRegions: [...prev, ...anchored],
+				},
+			};
+			await saveDocument(next);
+			const createdId = anchored[0]?.id ?? null;
+			if (createdId) {
+				setClipSelection(null);
+				setSelection({ kind: "tilt3d", id: createdId });
+				setMultiSelection([{ kind: "tilt3d", id: createdId }]);
+			}
+			return createdId;
 		},
 		[document, saveDocument],
 	);
@@ -692,6 +746,86 @@ export function useTimeline() {
 		[document, saveDocument],
 	);
 
+	const updateTilt3DSpan = useCallback(
+		async (id: string, startMs: number, endMs: number) => {
+			if (!document) return;
+			const s = finiteMs(startMs);
+			const e = finiteMs(endMs);
+			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = ((legacy.tilt3DRegions as unknown[]) ?? []) as Tilt3DRegion[];
+			const next: AxcutDocument = {
+				...document,
+				legacyEditor: {
+					...legacy,
+					tilt3DRegions: replacePillSpan(
+						prev,
+						id,
+						Math.min(s, e),
+						Math.max(s, e),
+						document.timeline.clips,
+						() => createId("tilt3d"),
+					),
+				},
+			};
+			await saveDocument(next);
+		},
+		[document, saveDocument],
+	);
+
+	const patchTilt3DRegion = useCallback(
+		(doc: AxcutDocument, id: string, patch: Partial<Tilt3DConfig>): AxcutDocument => {
+			const legacy = (doc.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = ((legacy.tilt3DRegions as unknown[]) ?? []) as Tilt3DRegion[];
+			const target = prev.find((r) => r.id === id);
+			if (!target) return doc;
+			const angles = clampTilt3DAngles({
+				rotationX: patch.rotationX ?? target.rotationX,
+				rotationY: patch.rotationY ?? target.rotationY,
+				rotationZ: patch.rotationZ ?? target.rotationZ,
+			});
+			const nextPatch: Partial<Tilt3DRegion> = {
+				preset: patch.preset ?? target.preset,
+				...angles,
+				scale: clampTilt3DScale(patch.scale ?? target.scale),
+				translateX: clampTilt3DTranslate(patch.translateX ?? target.translateX),
+				translateY: clampTilt3DTranslate(patch.translateY ?? target.translateY),
+			};
+			return {
+				...doc,
+				legacyEditor: {
+					...legacy,
+					tilt3DRegions: patchPillById(prev, id, nextPatch),
+				},
+			};
+		},
+		[],
+	);
+
+	const updateTilt3D = useCallback(
+		async (id: string, patch: Partial<Tilt3DConfig>) => {
+			if (!document) return;
+			await saveDocument(patchTilt3DRegion(document, id, patch));
+		},
+		[document, patchTilt3DRegion, saveDocument],
+	);
+
+	const updateTilt3DLive = useCallback(
+		(id: string, patch: Partial<Tilt3DConfig>) => {
+			const current = useProjectStore.getState().document;
+			if (!current) return;
+			useProjectStore.getState().setDocumentLive(patchTilt3DRegion(current, id, patch));
+		},
+		[patchTilt3DRegion],
+	);
+
+	const commitTilt3D = useCallback(async () => {
+		const store = useProjectStore.getState();
+		store.commitLiveDocumentHistory();
+		if (store.document) {
+			await saveDocument(store.document);
+		}
+	}, [saveDocument]);
+
 	const updateSpeedValue = useCallback(
 		async (id: string, speed: number) => {
 			if (!document) return;
@@ -739,6 +873,7 @@ export function useTimeline() {
 			const cameraFullscreenIds = new Set(
 				handles.filter((h) => h.kind === "cameraFullscreen").map((h) => h.id),
 			);
+			const tilt3DIds = new Set(handles.filter((h) => h.kind === "tilt3d").map((h) => h.id));
 			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
 			const prevSpeed = dropPillsByIds(
 				(legacy.speedRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
@@ -748,6 +883,10 @@ export function useTimeline() {
 				(legacy.cameraFullscreenRegions as Array<{ id: string; startMs: number; endMs: number }>) ??
 					[],
 				cameraFullscreenIds,
+			);
+			const prevTilt3D = dropPillsByIds(
+				(legacy.tilt3DRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
+				tilt3DIds,
 			);
 			const next: AxcutDocument = {
 				...document,
@@ -765,8 +904,13 @@ export function useTimeline() {
 					),
 				},
 				legacyEditor:
-					speedIds.size > 0 || cameraFullscreenIds.size > 0
-						? { ...legacy, speedRegions: prevSpeed, cameraFullscreenRegions: prevCameraFullscreen }
+					speedIds.size > 0 || cameraFullscreenIds.size > 0 || tilt3DIds.size > 0
+						? {
+								...legacy,
+								speedRegions: prevSpeed,
+								cameraFullscreenRegions: prevCameraFullscreen,
+								tilt3DRegions: prevTilt3D,
+							}
 						: document.legacyEditor,
 			};
 			await saveDocument(next);
@@ -1044,12 +1188,18 @@ export function useTimeline() {
 			}>) ?? [])
 		: [];
 
+	const tilt3DRegions = hasDoc
+		? (((document.legacyEditor as Record<string, unknown> | null)
+				?.tilt3DRegions as Tilt3DRegion[]) ?? [])
+		: [];
+
 	return {
 		zoomRegions: document?.zoomRanges ?? [],
 		trimRanges: document?.timeline.trimRanges ?? [],
 		annotationRegions: (document?.annotations ?? []) as unknown as AnnotationRegion[],
 		speedRegions,
 		cameraFullscreenRegions,
+		tilt3DRegions,
 		clips: document?.timeline.clips ?? [],
 		assets: document?.assets ?? [],
 		hasDoc,
@@ -1062,6 +1212,7 @@ export function useTimeline() {
 		addAnnotation,
 		addSpeed,
 		addCameraFullscreen,
+		addTilt3D,
 		removeRegion,
 		removeRegions,
 		selectRegion,
@@ -1088,6 +1239,10 @@ export function useTimeline() {
 		updateSpeedSpan,
 		updateSpeedValue,
 		updateCameraFullscreenSpan,
+		updateTilt3DSpan,
+		updateTilt3D,
+		updateTilt3DLive,
+		commitTilt3D,
 		// T19 — drives the preview video during trim-edge resize.
 		setCurrentTime: useProjectStore((s) => s.setCurrentTime),
 	};

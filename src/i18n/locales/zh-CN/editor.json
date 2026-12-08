@@ -92,7 +92,8 @@
 			"media": "媒体",
 			"edit": "编辑",
 			"rec": "录制"
-		}
+		},
+		"recordScreen": "录屏"
 	},
 	"aspectRatio": {
 		"label": "宽高比",

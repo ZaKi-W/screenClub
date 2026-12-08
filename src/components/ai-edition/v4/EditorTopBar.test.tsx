@@ -17,6 +17,7 @@ const noop = () => undefined;
 
 function renderTopBar(projectTitle: string | null) {
 	const onRename = vi.fn();
+	const onOpenRecorder = vi.fn();
 	render(
 		<EditorTopBar
 			mode="edit"
@@ -30,13 +31,14 @@ function renderTopBar(projectTitle: string | null) {
 				newProject: noop,
 				save: noop,
 				export: noop,
+				openRecorder: onOpenRecorder,
 				openSettings: noop,
 				renameProject: onRename,
 				toggleChat: noop,
 			}}
 		/>,
 	);
-	return { onRename };
+	return { onRename, onOpenRecorder };
 }
 
 describe("ProjectNameField (issue #180)", () => {
@@ -120,5 +122,11 @@ describe("ProjectNameField (issue #180)", () => {
 		// indirectly via the inline-style rule we removed: the pre-fix button
 		// had `all: unset`; if any element still has it, the regression is back.
 		expect(button.getAttribute("style") ?? "").not.toMatch(/all\s*:\s*unset/);
+	});
+
+	it("invokes openRecorder when the topbar record button is clicked", () => {
+		const { onOpenRecorder } = renderTopBar("Demo Project");
+		fireEvent.click(screen.getByRole("button", { name: "topbar.recordScreen" }));
+		expect(onOpenRecorder).toHaveBeenCalledTimes(1);
 	});
 });

@@ -92,7 +92,8 @@
 			"media": "Medya",
 			"edit": "Düzenle",
 			"rec": "Kayıt"
-		}
+		},
+		"recordScreen": "Kaydet"
 	},
 	"aspectRatio": {
 		"label": "En-boy oranı",

@@ -92,7 +92,8 @@
 			"media": "Media",
 			"edit": "Chỉnh sửa",
 			"rec": "Ghi hình"
-		}
+		},
+		"recordScreen": "Ghi hình"
 	},
 	"aspectRatio": {
 		"label": "Tỷ lệ khung hình",

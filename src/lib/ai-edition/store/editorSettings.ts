@@ -28,6 +28,11 @@ import {
 	type WebcamPosition,
 	type WebcamSizePreset,
 } from "@/components/video-editor/types";
+import {
+	DEFAULT_TILT_3D_CONFIG,
+	normalizeTilt3DConfig,
+	type Tilt3DConfig,
+} from "@/lib/ai-edition/timeline/tilt3d";
 import { DEFAULT_CURSOR_THEME_ID } from "@/lib/cursor/cursorThemes";
 import { DEFAULT_WALLPAPER } from "@/lib/wallpaper";
 import type { ScreenAnimationStyle as ZoomScreenAnimationStyle } from "@/lib/zoomMath/constants";
@@ -94,6 +99,7 @@ export interface EditorSettingsSnapshot {
 	cursorShow: boolean;
 	cursorTheme: string;
 	autoFocusAll: boolean;
+	defaultTilt3D: Tilt3DConfig;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettingsSnapshot = {
@@ -125,7 +131,8 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettingsSnapshot = {
 	},
 	cursorShow: true,
 	cursorTheme: DEFAULT_CURSOR_THEME_ID,
-	autoFocusAll: false,
+	autoFocusAll: true,
+	defaultTilt3D: DEFAULT_TILT_3D_CONFIG,
 };
 
 interface LegacyShape {
@@ -154,6 +161,7 @@ interface LegacyShape {
 	cursorShow?: boolean;
 	cursorTheme?: string;
 	autoFocusAll?: boolean;
+	defaultTilt3D?: Partial<Tilt3DConfig>;
 }
 function isShape(value: unknown): value is LegacyShape {
 	return typeof value === "object" && value !== null;
@@ -224,6 +232,7 @@ export function getEditorSettings(doc: AxcutDocument | null | undefined): Editor
 		cursorShow: bool(legacy?.cursorShow, DEFAULT_EDITOR_SETTINGS.cursorShow),
 		cursorTheme: str(legacy?.cursorTheme, DEFAULT_EDITOR_SETTINGS.cursorTheme),
 		autoFocusAll: bool(legacy?.autoFocusAll, DEFAULT_EDITOR_SETTINGS.autoFocusAll),
+		defaultTilt3D: normalizeTilt3DConfig(legacy?.defaultTilt3D),
 	};
 }
 export interface EditorSettingsPatch {
@@ -246,6 +255,7 @@ export interface EditorSettingsPatch {
 	webcamPosition?: WebcamPosition | null;
 	cursor?: Partial<CursorVisualSettings> & { theme?: string; show?: boolean };
 	autoFocusAll?: boolean;
+	defaultTilt3D?: Tilt3DConfig;
 }
 
 /**

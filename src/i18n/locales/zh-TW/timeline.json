@@ -15,7 +15,8 @@
 		"pressTrim": "按 T 新增剪輯",
 		"pressAnnotation": "按 A 新增標註",
 		"pressSpeed": "按 S 新增速度",
-		"pressCameraFullscreen": "按 C 新增一個全螢幕攝影機片段"
+		"pressCameraFullscreen": "按 C 新增一個全螢幕攝影機片段",
+		"clickTilt3D": "點擊新增 3D 傾斜"
 	},
 	"labels": {
 		"pan": "平移",

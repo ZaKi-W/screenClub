@@ -92,7 +92,8 @@
 			"media": "媒體",
 			"edit": "編輯",
 			"rec": "錄製"
-		}
+		},
+		"recordScreen": "錄影"
 	},
 	"aspectRatio": {
 		"label": "長寬比",

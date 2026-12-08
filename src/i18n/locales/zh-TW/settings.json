@@ -335,5 +335,25 @@
 		"lineLength": "行長",
 		"minWords": "每行最少字數",
 		"maxWords": "每行最多字數"
+	},
+	"tilt3d": {
+		"title": "3D 傾斜",
+		"description": "在下方時間軸的 3D 傾斜軌道點擊即可新增區間。在此設定傾斜方向與角度，支援與聚焦縮放同時使用。",
+		"direction": "傾斜方向",
+		"reset": "重設",
+		"rotationY": "左右傾斜 (Y)",
+		"rotationX": "上下傾斜 (X)",
+		"rotationZ": "平面旋轉 (Z)",
+		"addAtPlayhead": "在目前位置新增 3D 傾斜",
+		"presets": {
+			"left": "向左傾",
+			"right": "向右傾",
+			"up": "向上仰",
+			"down": "向下俯",
+			"iso": "立體等距"
+		},
+		"scale": "畫面放大",
+		"translateX": "水平位移 (X)",
+		"translateY": "垂直位移 (Y)"
 	}
 }

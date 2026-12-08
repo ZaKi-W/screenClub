@@ -44,7 +44,16 @@ import {
 	useEditorSettingsValue,
 } from "@/lib/ai-edition/store/useEditorSettings";
 import { createPlaybackClockRef } from "@/lib/ai-edition/timeline/playback-clock";
-import type { SpeedRegion } from "@/lib/ai-edition/timeline/speed";
+import {
+	findActivePreparedSpeedRegion,
+	prepareSpeedRegions,
+	type SpeedRegion,
+} from "@/lib/ai-edition/timeline/speed";
+import {
+	buildTilt3DCssTransform,
+	evaluateTilt3DAt,
+	type Tilt3DRegion,
+} from "@/lib/ai-edition/timeline/tilt3d";
 import {
 	createVirtualTimelineIndex,
 	locateVirtualPositionIndexed,
@@ -76,6 +85,7 @@ interface PreviewCanvasProps {
 	zoomRegions?: AxcutZoomRegion[];
 	speedRegions?: SpeedRegion[];
 	cameraFullscreenRegions?: CameraFullscreenRegion[];
+	tilt3DRegions?: Tilt3DRegion[];
 	trimRanges?: AxcutTrimRange[];
 	selectedZoomRegionId?: string | null;
 	onZoomFocusChange?: (id: string, focus: ZoomFocus) => void;
@@ -152,6 +162,7 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 	// store time that selected that clip, while same-clip ticks stay outside React.
 	const structuralTimeSec = useProjectStore.getState().currentTimeSec;
 	const frameRef = useRef<HTMLDivElement | null>(null);
+	const screenStageRef = useRef<HTMLDivElement | null>(null);
 	const webcamSlotRef = useRef<HTMLDivElement | null>(null);
 	// One clock per mounted canvas, shared between the screen preview (writer)
 	// and the webcam overlay (reader) — see playback-clock.ts.
@@ -330,6 +341,11 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 		() => prepareCameraFullscreenRegions(props.cameraFullscreenRegions ?? []),
 		[props.cameraFullscreenRegions],
 	);
+	const preparedSpeedRegions = useMemo(
+		() => prepareSpeedRegions(props.speedRegions ?? []),
+		[props.speedRegions],
+	);
+	const tilt3DRegions = props.tilt3DRegions ?? [];
 	const cameraFullscreenProgress = useMemo(
 		() =>
 			computePreparedCameraFullscreenProgress(
@@ -360,6 +376,55 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 		() => buildWebcamStyle(displayedWebcamLayout, settings, frameSize, previewPolicy.visualQuality),
 		[displayedWebcamLayout, settings, frameSize, previewPolicy.visualQuality],
 	);
+
+	// Animate 3D Tilt directly from the visual clock on the outer screen stage,
+	// so it composes smoothly with VirtualPreview's inner zoom & cursor follow.
+	useEffect(() => {
+		const stage = screenStageRef.current;
+		const screenRect = layout?.screenRect;
+		if (!stage || !screenRect || screenRect.width <= 0 || screenRect.height <= 0) {
+			return;
+		}
+		let previousTransform = "";
+		const paint = () => {
+			if (tilt3DRegions.length === 0) {
+				if (previousTransform !== "") {
+					previousTransform = "";
+					stage.style.transform = "";
+				}
+				return;
+			}
+			const timeMs = clockRef.current.virtualTimeSec * 1000;
+			const activeSpeed = findActivePreparedSpeedRegion(preparedSpeedRegions, Math.round(timeMs));
+			const evaluation = evaluateTilt3DAt(
+				tilt3DRegions,
+				timeMs,
+				activeSpeed?.speed ?? 1,
+				settings.screenAnimationStyle,
+			);
+			const nextTransform = evaluation.active
+				? buildTilt3DCssTransform(
+						evaluation.rotation,
+						screenRect.width,
+						screenRect.height,
+						evaluation.scale,
+						evaluation.translateX,
+						evaluation.translateY,
+					)
+				: "";
+			if (nextTransform === previousTransform) return;
+			previousTransform = nextTransform;
+			stage.style.transform = nextTransform;
+		};
+		paint();
+		return clockRef.subscribe(paint);
+	}, [
+		clockRef,
+		layout?.screenRect,
+		preparedSpeedRegions,
+		settings.screenAnimationStyle,
+		tilt3DRegions,
+	]);
 
 	// Animate Full Camera directly from the visual clock in every mode.
 	// Keeping this out of React prevents the 60/30 Hz project-store budget from
@@ -497,7 +562,11 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 			    doing so would add native decode, full-frame RGBA readback and Electron IPC. */}
 			{previewPolicy.useNativeCompositor ? <NativeCompositorOverlay /> : null}
 			{layout?.screenRect ? (
-				<div className={styles.screenStage} style={screenStyle}>
+				<div
+					ref={screenStageRef}
+					className={styles.screenStage}
+					style={{ ...screenStyle, transformStyle: "preserve-3d", willChange: "transform" }}
+				>
 					{(() => {
 						// ponytail: PreviewCompositor (Pixi v8) regressed the screen
 						// preview — the `<video>` is `visibility: hidden` while it's
@@ -520,7 +589,7 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 							/>
 						);
 					})()}
-					{selectedZoomRegion && props.onZoomFocusChange ? (
+					{selectedZoomRegion && !settings.autoFocusAll && props.onZoomFocusChange ? (
 						<ZoomFocusOverlay
 							region={selectedZoomRegion}
 							isPlaying={isPlaying}

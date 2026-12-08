@@ -7,6 +7,7 @@ import { findDominantRegion } from "@/lib/zoomMath/zoomRegionUtils";
 import { computeZoomTransform } from "@/lib/zoomMath/zoomTransform";
 import {
 	computePreparedZoomPreviewTransform,
+	createZoomPreviewFollowState,
 	IDENTITY_ZOOM_TRANSFORM,
 	prepareZoomPreviewRegions,
 } from "./zoom-preview";
@@ -66,5 +67,59 @@ describe("prepared zoom-preview lookup", () => {
 				computePreparedZoomPreviewTransform(prepared, timeMs, undefined, playbackRate, style),
 			).toEqual(reference(timeMs, playbackRate, style));
 		}
+	});
+
+	it("follows cursor telemetry using source time when auto-focus is active", () => {
+		const manualRegion: AxcutZoomRegion[] = [
+			{
+				id: "z1",
+				startMs: 1_000,
+				endMs: 5_000,
+				depth: 3,
+				customScale: 2,
+				focus: { cx: 0.5, cy: 0.5 },
+				focusMode: "manual",
+				source: "manual",
+			},
+		];
+		const telemetry = [
+			{ timeMs: 0, cx: 0.2, cy: 0.2 },
+			{ timeMs: 10_000, cx: 0.8, cy: 0.8 },
+		];
+		const prepared = prepareZoomPreviewRegions(manualRegion, true);
+		const followState = createZoomPreviewFollowState();
+
+		// Virtual time is 2_000ms (inside zoom region, fully zoomed in at 2x),
+		// while source time is 10_000ms (cursor at 0.8, 0.8 -> clamped to 0.75, 0.75 at 2x).
+		const atCorner = computePreparedZoomPreviewTransform(
+			prepared,
+			2_000,
+			telemetry,
+			1,
+			"focused",
+			10_000,
+			followState,
+		);
+		expect(atCorner.scale).toBe(2);
+		expect(atCorner.translateXPercent).toBeCloseTo(-100, 4);
+		expect(atCorner.translateYPercent).toBeCloseTo(-100, 4);
+
+		// A small forward step smoothly follows toward the new cursor position instead of snapping.
+		const telemetryMoved = [
+			{ timeMs: 0, cx: 0.2, cy: 0.2 },
+			{ timeMs: 10_000, cx: 0.8, cy: 0.8 },
+			{ timeMs: 10_016, cx: 0.2, cy: 0.2 },
+		];
+		const smoothed = computePreparedZoomPreviewTransform(
+			prepared,
+			2_016,
+			telemetryMoved,
+			1,
+			"focused",
+			10_016,
+			followState,
+		);
+		expect(smoothed.translateXPercent).toBeGreaterThan(-100);
+		expect(smoothed.translateXPercent).toBeLessThan(0);
 	});
 });

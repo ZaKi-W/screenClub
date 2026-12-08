@@ -573,7 +573,7 @@ describe("buildSceneDescription.zoomRegions with an earlier trim", () => {
 				scale: ZOOM_DEPTH_SCALES[3],
 				focusX: 0.5,
 				focusY: 0.5,
-				focusMode: null,
+				focusMode: "auto",
 				rotation: null,
 				clipIndex: 1,
 			},

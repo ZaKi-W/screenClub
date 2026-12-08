@@ -334,5 +334,25 @@
 		"lineLength": "行长",
 		"minWords": "每行最少词数",
 		"maxWords": "每行最多词数"
+	},
+	"tilt3d": {
+		"title": "3D 倾斜",
+		"description": "在下方时间轴的 3D 倾斜轨道点击即可添加区间。在此配置倾斜方向与角度，支持与聚焦缩放同时使用。",
+		"direction": "倾斜方向",
+		"reset": "重置",
+		"rotationY": "左右倾斜 (Y)",
+		"rotationX": "上下倾斜 (X)",
+		"rotationZ": "平面旋转 (Z)",
+		"addAtPlayhead": "在当前位置添加 3D 倾斜",
+		"presets": {
+			"left": "向左倾",
+			"right": "向右倾",
+			"up": "向上仰",
+			"down": "向下俯",
+			"iso": "立体等距"
+		},
+		"scale": "画面放大",
+		"translateX": "水平位移 (X)",
+		"translateY": "垂直位移 (Y)"
 	}
 }

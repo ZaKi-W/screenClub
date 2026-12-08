@@ -10,15 +10,34 @@
 // box — exactly what CSS `translate(x%, y%)` expects (percentages resolve
 // against the transformed element's own layout box).
 
-import type {
-	CursorTelemetryPoint,
-	ZoomRegion as LegacyZoomRegion,
-} from "@/components/video-editor/types";
+import type { ZoomRegion as LegacyZoomRegion, ZoomFocus } from "@/components/video-editor/types";
 import { getZoomScale } from "@/components/video-editor/types";
 import type { AxcutZoomRegion } from "@/lib/ai-edition/schema";
-import { SCREEN_ANIMATION_SPRINGS, type ScreenAnimationStyle } from "@/lib/zoomMath/constants";
+import {
+	AUTO_FOLLOW_PARAMS,
+	SCREEN_ANIMATION_SPRINGS,
+	type ScreenAnimationStyle,
+} from "@/lib/zoomMath/constants";
+import { advanceFollowFocus, type CursorFocusSample } from "@/lib/zoomMath/cursorFollowUtils";
+import { clampFocusToScale } from "@/lib/zoomMath/focusUtils";
 import { findDominantRegion } from "@/lib/zoomMath/zoomRegionUtils";
 import { computeZoomTransform } from "@/lib/zoomMath/zoomTransform";
+
+export interface ZoomPreviewFollowState {
+	regionId: string | null;
+	lastTimeMs: number | null;
+	focus: ZoomFocus | null;
+}
+
+export function createZoomPreviewFollowState(): ZoomPreviewFollowState {
+	return { regionId: null, lastTimeMs: null, focus: null };
+}
+
+export function resetZoomPreviewFollowState(state: ZoomPreviewFollowState): void {
+	state.regionId = null;
+	state.lastTimeMs = null;
+	state.focus = null;
+}
 
 export interface ZoomPreviewTransform {
 	scale: number;
@@ -35,14 +54,14 @@ export const IDENTITY_ZOOM_TRANSFORM: ZoomPreviewTransform = {
 const UNIT_STAGE = { width: 1, height: 1 };
 const UNIT_MASK = { x: 0, y: 0, width: 1, height: 1 };
 
-function toLegacyZoomRegion(region: AxcutZoomRegion): LegacyZoomRegion {
+function toLegacyZoomRegion(region: AxcutZoomRegion, forceAutoFocus = false): LegacyZoomRegion {
 	return {
 		id: region.id,
 		startMs: region.startMs,
 		endMs: region.endMs,
 		depth: region.depth,
 		focus: region.focus,
-		focusMode: region.focusMode,
+		focusMode: forceAutoFocus ? "auto" : region.focusMode,
 		rotationPreset: region.rotationPreset,
 		customScale: region.customScale,
 		source: region.source,
@@ -79,8 +98,9 @@ function buildMaxEndTree(entries: IndexedZoomRegion[]): number[] {
 /** Convert schema regions once when the document changes, not on every visual frame. */
 export function prepareZoomPreviewRegions(
 	zoomRegions: AxcutZoomRegion[],
+	forceAutoFocus = false,
 ): PreparedZoomPreviewRegions {
-	const regions = zoomRegions.map(toLegacyZoomRegion);
+	const regions = zoomRegions.map((region) => toLegacyZoomRegion(region, forceAutoFocus));
 	const byStart = regions
 		.map((region, originalIndex) => ({ region, originalIndex }))
 		.sort(
@@ -136,33 +156,71 @@ function findZoomCandidates(
 export function computePreparedZoomPreviewTransform(
 	preparedRegions: PreparedZoomPreviewRegions,
 	virtualTimeMs: number,
-	cursorTelemetry?: CursorTelemetryPoint[],
+	cursorTelemetry?: readonly CursorFocusSample[],
 	playbackRate = 1,
 	screenAnimationStyle: ScreenAnimationStyle = "focused",
+	cursorTimeMs?: number,
+	followState?: ZoomPreviewFollowState,
 ): ZoomPreviewTransform {
-	if (preparedRegions.regions.length === 0) return IDENTITY_ZOOM_TRANSFORM;
+	if (preparedRegions.regions.length === 0) {
+		if (followState) resetZoomPreviewFollowState(followState);
+		return IDENTITY_ZOOM_TRANSFORM;
+	}
 	const candidates = findZoomCandidates(
 		preparedRegions,
 		virtualTimeMs,
 		playbackRate,
 		screenAnimationStyle,
 	);
-	if (candidates.length === 0) return IDENTITY_ZOOM_TRANSFORM;
+	if (candidates.length === 0) {
+		if (followState) resetZoomPreviewFollowState(followState);
+		return IDENTITY_ZOOM_TRANSFORM;
+	}
 	const dominant = findDominantRegion(candidates, virtualTimeMs, {
 		cursorTelemetry,
+		cursorTimeMs,
 		playbackRate,
 		screenAnimationStyle,
 	});
-	if (!dominant.region || dominant.strength <= 0) return IDENTITY_ZOOM_TRANSFORM;
+	if (!dominant.region || dominant.strength <= 0) {
+		if (followState) resetZoomPreviewFollowState(followState);
+		return IDENTITY_ZOOM_TRANSFORM;
+	}
 
 	const zoomScale = dominant.blendedScale ?? getZoomScale(dominant.region);
+	let focus = dominant.region.focus;
+	if (followState) {
+		const isAutoFollow =
+			dominant.region.focusMode === "auto" &&
+			cursorTelemetry !== undefined &&
+			cursorTelemetry.length > 0;
+		if (!isAutoFollow) {
+			resetZoomPreviewFollowState(followState);
+		} else {
+			const sampleTimeMs = cursorTimeMs ?? virtualTimeMs;
+			const dtMs = followState.lastTimeMs !== null ? sampleTimeMs - followState.lastTimeMs : 0;
+			const sameRegion = followState.regionId === dominant.region.id;
+			if (!sameRegion || !followState.focus || dtMs <= 0 || dtMs > 250) {
+				focus = clampFocusToScale(dominant.region.focus, zoomScale);
+			} else {
+				focus = clampFocusToScale(
+					advanceFollowFocus(followState.focus, dominant.region.focus, dtMs, AUTO_FOLLOW_PARAMS),
+					zoomScale,
+				);
+			}
+			followState.regionId = dominant.region.id;
+			followState.lastTimeMs = sampleTimeMs;
+			followState.focus = focus;
+		}
+	}
+
 	const transform = computeZoomTransform({
 		stageSize: UNIT_STAGE,
 		baseMask: UNIT_MASK,
 		zoomScale,
 		zoomProgress: dominant.strength,
-		focusX: dominant.region.focus.cx,
-		focusY: dominant.region.focus.cy,
+		focusX: focus.cx,
+		focusY: focus.cy,
 	});
 
 	return {
@@ -185,7 +243,7 @@ export function computePreparedZoomPreviewTransform(
 export function computeZoomPreviewTransform(
 	zoomRegions: AxcutZoomRegion[],
 	virtualTimeMs: number,
-	cursorTelemetry?: CursorTelemetryPoint[],
+	cursorTelemetry?: readonly CursorFocusSample[],
 	playbackRate = 1,
 	screenAnimationStyle: ScreenAnimationStyle = "focused",
 ): ZoomPreviewTransform {

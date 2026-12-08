@@ -9,6 +9,7 @@ import type {
 } from "@/lib/ai-edition/schema";
 import { useProjectStore } from "@/lib/ai-edition/store/projectStore";
 import type { SpeedRegion } from "@/lib/ai-edition/timeline/speed";
+import type { Tilt3DRegion } from "@/lib/ai-edition/timeline/tilt3d";
 import { EditorEmptyState } from "./EditorEmptyState";
 import styles from "./NewEditorShell.module.css";
 import { PreviewCanvas } from "./PreviewCanvas";
@@ -24,6 +25,7 @@ interface PreviewProps {
 	zoomRegions?: AxcutZoomRegion[];
 	speedRegions?: SpeedRegion[];
 	cameraFullscreenRegions?: CameraFullscreenRegion[];
+	tilt3DRegions?: Tilt3DRegion[];
 	trimRanges?: AxcutTrimRange[];
 	selectedZoomRegionId?: string | null;
 	onZoomFocusChange?: (id: string, focus: ZoomFocus) => void;
@@ -61,6 +63,7 @@ export function Preview({
 	zoomRegions,
 	speedRegions,
 	cameraFullscreenRegions,
+	tilt3DRegions,
 	trimRanges,
 	selectedZoomRegionId,
 	onZoomFocusChange,
@@ -161,6 +164,7 @@ export function Preview({
 					zoomRegions={zoomRegions}
 					speedRegions={speedRegions}
 					cameraFullscreenRegions={cameraFullscreenRegions}
+					tilt3DRegions={tilt3DRegions}
 					trimRanges={trimRanges}
 					selectedZoomRegionId={selectedZoomRegionId}
 					onZoomFocusChange={onZoomFocusChange}

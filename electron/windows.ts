@@ -885,7 +885,7 @@ export function createSourceSelectorWindow(
 		y: Math.round((height - 580) / 2),
 		frame: false,
 		resizable: false,
-		alwaysOnTop: true,
+		alwaysOnTop: false,
 		transparent: true,
 		backgroundColor: "#00000000",
 		webPreferences: {

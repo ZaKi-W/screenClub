@@ -10,6 +10,42 @@
 	border: 1px solid #333a45;
 }
 
+.dragRegion {
+	-webkit-app-region: drag;
+	app-region: drag;
+}
+
+.noDrag {
+	-webkit-app-region: no-drag;
+	app-region: no-drag;
+}
+
+.closeBtn {
+	width: 30px;
+	height: 30px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 9px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: #828c99;
+	cursor: pointer;
+	flex-shrink: 0;
+	-webkit-app-region: no-drag;
+	app-region: no-drag;
+	transition:
+		background 0.15s ease,
+		color 0.15s ease,
+		border-color 0.15s ease;
+}
+
+.closeBtn:hover {
+	background: #232830;
+	border-color: #333a45;
+	color: #ffffff;
+}
+
 .sourceCard {
 	position: relative;
 	corner-shape: squircle;

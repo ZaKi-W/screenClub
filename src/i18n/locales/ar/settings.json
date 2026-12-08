@@ -334,5 +334,25 @@
 		"lineLength": "طول السطر",
 		"minWords": "أقل عدد كلمات في السطر",
 		"maxWords": "أكثر عدد كلمات في السطر"
+	},
+	"tilt3d": {
+		"title": "3D Tilt",
+		"description": "Add 3D tilt spans on the dedicated timeline track below. Configure direction and angles here — works alongside zoom.",
+		"direction": "Direction",
+		"reset": "Reset",
+		"rotationY": "Horizontal tilt (Y)",
+		"rotationX": "Vertical tilt (X)",
+		"rotationZ": "Roll (Z)",
+		"addAtPlayhead": "Add 3D tilt at playhead",
+		"presets": {
+			"left": "Left",
+			"right": "Right",
+			"up": "Up",
+			"down": "Down",
+			"iso": "Isometric"
+		},
+		"scale": "التكبير",
+		"translateX": "الإزاحة الأفقية (X)",
+		"translateY": "الإزاحة الرأسية (Y)"
 	}
 }
