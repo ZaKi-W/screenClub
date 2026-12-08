@@ -1,9 +1,4 @@
-import type {
-	CursorTelemetryPoint,
-	Rotation3D,
-	ZoomFocus,
-	ZoomRegion,
-} from "@/components/video-editor/types";
+import type { Rotation3D, ZoomFocus, ZoomRegion } from "@/components/video-editor/types";
 import {
 	DEFAULT_ROTATION_3D,
 	getRotation3D,
@@ -12,7 +7,7 @@ import {
 } from "@/components/video-editor/types";
 import { clamp01 } from "@/utils/math";
 import { SCREEN_ANIMATION_SPRINGS, type ScreenAnimationStyle } from "./constants";
-import { interpolateCursorAt } from "./cursorFollowUtils";
+import { type CursorFocusSample, interpolateCursorAt } from "./cursorFollowUtils";
 import { clampFocusToScale } from "./focusUtils";
 import { screenSpringProgress } from "./mathUtils";
 
@@ -21,7 +16,9 @@ const CONNECTED_ZOOM_PAN_DURATION_MS = 1000;
 
 type DominantRegionOptions = {
 	connectZooms?: boolean;
-	cursorTelemetry?: CursorTelemetryPoint[];
+	cursorTelemetry?: readonly CursorFocusSample[];
+	/** Source-media time (ms) for looking up `cursorTelemetry` when timeline time differs from source time. */
+	cursorTimeMs?: number;
 	viewportRatio?: ViewportRatio;
 	playbackRate?: number;
 	screenAnimationStyle?: ScreenAnimationStyle;
@@ -97,7 +94,7 @@ function getResolvedFocus(
 	region: ZoomRegion,
 	zoomScale: number,
 	timeMs?: number,
-	cursorTelemetry?: CursorTelemetryPoint[],
+	cursorTelemetry?: readonly CursorFocusSample[],
 	viewportRatio?: ViewportRatio,
 ): ZoomFocus {
 	let focus = region.focus;
@@ -145,10 +142,11 @@ function getActiveRegion(
 	regions: ZoomRegion[],
 	timeMs: number,
 	connectedPairs: ConnectedRegionPair[],
-	cursorTelemetry?: CursorTelemetryPoint[],
+	cursorTelemetry?: readonly CursorFocusSample[],
 	viewportRatio?: ViewportRatio,
 	playbackRate = 1,
 	screenAnimationStyle: ScreenAnimationStyle = "focused",
+	cursorTimeMs = timeMs,
 ) {
 	const activeRegions = regions
 		.map((region) => {
@@ -186,7 +184,13 @@ function getActiveRegion(
 	return {
 		region: {
 			...activeRegion,
-			focus: getResolvedFocus(activeRegion, activeScale, timeMs, cursorTelemetry, viewportRatio),
+			focus: getResolvedFocus(
+				activeRegion,
+				activeScale,
+				cursorTimeMs,
+				cursorTelemetry,
+				viewportRatio,
+			),
 		},
 		strength: activeRegions[0].strength,
 		blendedScale: null,
@@ -197,8 +201,9 @@ function getActiveRegion(
 function getConnectedRegionHold(
 	timeMs: number,
 	connectedPairs: ConnectedRegionPair[],
-	cursorTelemetry?: CursorTelemetryPoint[],
+	cursorTelemetry?: readonly CursorFocusSample[],
 	viewportRatio?: ViewportRatio,
+	cursorTimeMs = timeMs,
 ) {
 	for (const pair of connectedPairs) {
 		if (timeMs > pair.transitionEnd && timeMs < pair.nextRegion.startMs) {
@@ -209,7 +214,7 @@ function getConnectedRegionHold(
 					focus: getResolvedFocus(
 						pair.nextRegion,
 						nextScale,
-						timeMs,
+						cursorTimeMs,
 						cursorTelemetry,
 						viewportRatio,
 					),
@@ -227,9 +232,10 @@ function getConnectedRegionHold(
 function getConnectedRegionTransition(
 	connectedPairs: ConnectedRegionPair[],
 	timeMs: number,
-	cursorTelemetry?: CursorTelemetryPoint[],
+	cursorTelemetry?: readonly CursorFocusSample[],
 	viewportRatio?: ViewportRatio,
 	screenAnimationStyle: ScreenAnimationStyle = "focused",
+	cursorTimeMs = timeMs,
 ) {
 	for (const pair of connectedPairs) {
 		const { currentRegion, nextRegion, transitionStart, transitionEnd } = pair;
@@ -245,10 +251,10 @@ function getConnectedRegionTransition(
 		const currentScale = getZoomScale(currentRegion);
 		const nextScale = getZoomScale(nextRegion);
 		const transitionScale = lerp(currentScale, nextScale, transitionProgress);
-		// Both regions share the same timeMs, so interpolate cursor once and reuse.
+		// Both regions share the same cursorTimeMs, so interpolate cursor once and reuse.
 		const sharedCursorFocus =
 			cursorTelemetry && cursorTelemetry.length > 0
-				? interpolateCursorAt(cursorTelemetry, timeMs)
+				? interpolateCursorAt(cursorTelemetry, cursorTimeMs)
 				: null;
 		const currentFocus = clampFocusToScale(
 			currentRegion.focusMode === "auto" && sharedCursorFocus
@@ -304,9 +310,10 @@ type DominantRegionResult = {
 let dominantRegionCache: {
 	regions: ZoomRegion[];
 	timeMsKey: number;
+	cursorTimeMsKey: number;
 	playbackRateKey: number;
 	screenAnimationStyle: ScreenAnimationStyle;
-	telemetry: CursorTelemetryPoint[] | undefined;
+	telemetry: readonly CursorFocusSample[] | undefined;
 	connectZooms: boolean;
 	viewportRatio: ViewportRatio | undefined;
 	result: DominantRegionResult;
@@ -319,16 +326,19 @@ export function findDominantRegion(
 ): DominantRegionResult {
 	const connectZooms = !!options.connectZooms;
 	const telemetry = options.cursorTelemetry;
+	const cursorTimeMs = options.cursorTimeMs ?? timeMs;
 	const vr = options.viewportRatio;
 	const playbackRate = options.playbackRate ?? 1;
 	const screenAnimationStyle = options.screenAnimationStyle ?? "focused";
 	const timeMsKey = Math.round(timeMs);
+	const cursorTimeMsKey = Math.round(cursorTimeMs);
 	const playbackRateKey = Math.round(playbackRate * 1000);
 
 	if (
 		dominantRegionCache &&
 		dominantRegionCache.regions === regions &&
 		dominantRegionCache.timeMsKey === timeMsKey &&
+		dominantRegionCache.cursorTimeMsKey === cursorTimeMsKey &&
 		dominantRegionCache.telemetry === telemetry &&
 		dominantRegionCache.connectZooms === connectZooms &&
 		dominantRegionCache.viewportRatio === vr &&
@@ -348,11 +358,18 @@ export function findDominantRegion(
 			telemetry,
 			vr,
 			screenAnimationStyle,
+			cursorTimeMs,
 		);
 		if (connectedTransition) {
 			result = connectedTransition;
 		} else {
-			const connectedHold = getConnectedRegionHold(timeMs, connectedPairs, telemetry, vr);
+			const connectedHold = getConnectedRegionHold(
+				timeMs,
+				connectedPairs,
+				telemetry,
+				vr,
+				cursorTimeMs,
+			);
 			if (connectedHold) {
 				result = { ...connectedHold, transition: null };
 			} else {
@@ -364,6 +381,7 @@ export function findDominantRegion(
 					vr,
 					playbackRate,
 					screenAnimationStyle,
+					cursorTimeMs,
 				);
 				result = activeRegion
 					? { ...activeRegion, transition: null }
@@ -385,6 +403,7 @@ export function findDominantRegion(
 			vr,
 			playbackRate,
 			screenAnimationStyle,
+			cursorTimeMs,
 		);
 		result = activeRegion
 			? { ...activeRegion, transition: null }
@@ -400,6 +419,7 @@ export function findDominantRegion(
 	dominantRegionCache = {
 		regions,
 		timeMsKey,
+		cursorTimeMsKey,
 		playbackRateKey,
 		screenAnimationStyle,
 		telemetry,

@@ -15,7 +15,8 @@
 		"pressTrim": "اضغط T لإضافة قص",
 		"pressAnnotation": "اضغط A لإضافة شرح",
 		"pressSpeed": "اضغط S لإضافة سرعة",
-		"pressCameraFullscreen": "اضغط C لإضافة مقطع كاميرا كاملة الشاشة"
+		"pressCameraFullscreen": "اضغط C لإضافة مقطع كاميرا كاملة الشاشة",
+		"clickTilt3D": "انقر لإضافة إمالة ثلاثية الأبعاد"
 	},
 	"labels": {
 		"pan": "تحريك",

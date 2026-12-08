@@ -9,8 +9,16 @@ vi.mock("@/contexts/I18nContext", () => ({
 		if (namespace === "common") {
 			return (key: string) => {
 				if (key === "actions.cancel") return "Cancel";
+				if (key === "actions.close") return "Close";
 				if (key === "actions.share") return "Share";
 				if (key === "actions.reload") return "Reload";
+				return key;
+			};
+		}
+
+		if (namespace === "dialogs") {
+			return (key: string) => {
+				if (key === "permissions.screenRecording.openSettings") return "Open System Settings";
 				return key;
 			};
 		}
@@ -37,6 +45,7 @@ describe("SourceSelector", () => {
 			...window.electronAPI,
 			getSources: vi.fn().mockResolvedValue([]),
 			selectSource: vi.fn(),
+			openScreenRecordingSettings: vi.fn().mockResolvedValue({ success: true }),
 		} as typeof window.electronAPI;
 	});
 
@@ -75,5 +84,27 @@ describe("SourceSelector", () => {
 			expect(screen.getByText("Display 1")).toBeInTheDocument();
 		});
 		expect(getSources).toHaveBeenCalledTimes(2);
+	});
+
+	it("allows closing from the empty state via close button, cancel button, and Escape", async () => {
+		const closeSpy = vi.spyOn(window, "close").mockImplementation(() => undefined);
+		render(<SourceSelector />);
+
+		await screen.findByText("No screens or windows found");
+		fireEvent.click(screen.getByRole("button", { name: "Close" }));
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		fireEvent.keyDown(window, { key: "Escape" });
+
+		expect(closeSpy).toHaveBeenCalledTimes(3);
+		closeSpy.mockRestore();
+	});
+
+	it("opens screen recording settings from the empty state", async () => {
+		render(<SourceSelector />);
+
+		await screen.findByText("No screens or windows found");
+		fireEvent.click(screen.getByRole("button", { name: "Open System Settings" }));
+
+		expect(window.electronAPI.openScreenRecordingSettings).toHaveBeenCalledTimes(1);
 	});
 });

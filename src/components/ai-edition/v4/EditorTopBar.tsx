@@ -20,6 +20,7 @@ export interface TopBarActions {
 	newProject: () => void;
 	save: () => void;
 	export: () => void;
+	openRecorder: () => void;
 	openSettings: () => void;
 	renameProject: (title: string) => void;
 	toggleChat: () => void;
@@ -159,6 +160,16 @@ export function EditorTopBar({
 				))}
 			</div>
 
+			<button
+				type="button"
+				className={styles.recordBtn}
+				title={t("topbar.recordScreen")}
+				aria-label={t("topbar.recordScreen")}
+				onClick={actions.openRecorder}
+			>
+				<span className={styles.recordDot} aria-hidden />
+				{t("topbar.recordScreen")}
+			</button>
 			<button
 				type="button"
 				className={styles.iconBtn}

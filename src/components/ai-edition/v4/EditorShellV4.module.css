@@ -270,6 +270,35 @@
 	font-weight: 600;
 	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
+.recordBtn {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 32px;
+	padding: 0 12px;
+	border-radius: 9px;
+	background: var(--surface-1);
+	color: var(--fg);
+	border: 1px solid var(--border);
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	flex-shrink: 0;
+	white-space: nowrap;
+	transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease);
+}
+.recordBtn:hover {
+	background: var(--surface-2);
+	border-color: var(--border-strong, var(--border));
+}
+.recordDot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: #ef4444;
+	box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+	flex-shrink: 0;
+}
 .exportBtn {
 	display: inline-flex;
 	align-items: center;
@@ -1550,6 +1579,10 @@
 .laneCameraFullscreen {
 	border-color: #ff7a90;
 	background: rgba(255, 122, 144, 0.14);
+}
+.laneTilt3D {
+	border-color: #a78bfa;
+	background: rgba(167, 139, 250, 0.16);
 }
 .tlClips {
 	position: relative;

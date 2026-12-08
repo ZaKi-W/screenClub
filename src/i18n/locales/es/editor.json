@@ -92,7 +92,8 @@
 			"media": "Multimedia",
 			"edit": "Editar",
 			"rec": "Grabar"
-		}
+		},
+		"recordScreen": "Grabar"
 	},
 	"aspectRatio": {
 		"label": "Relación de aspecto",

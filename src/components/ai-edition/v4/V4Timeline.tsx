@@ -1,4 +1,5 @@
 import {
+	Box,
 	Clock,
 	Crosshair,
 	Loader2,
@@ -351,7 +352,7 @@ const ClipWaveform = memo(function ClipWaveform({
 
 interface LanePill {
 	id: string;
-	kind: "annotation" | "speed" | "trim" | "zoom" | "cameraFullscreen";
+	kind: "annotation" | "speed" | "trim" | "zoom" | "cameraFullscreen" | "tilt3d";
 	start: number;
 	end: number;
 	label: string;
@@ -412,7 +413,9 @@ function laneClass(kind: LanePill["kind"]): string {
 				? styles.laneTrim
 				: kind === "cameraFullscreen"
 					? styles.laneCameraFullscreen
-					: styles.laneZoom;
+					: kind === "tilt3d"
+						? styles.laneTilt3D
+						: styles.laneZoom;
 }
 
 function PillKindIcon({ kind }: { kind: LanePill["kind"] }) {
@@ -424,6 +427,8 @@ function PillKindIcon({ kind }: { kind: LanePill["kind"] }) {
 		<Scissors size={11} />
 	) : kind === "cameraFullscreen" ? (
 		<Maximize2 size={11} />
+	) : kind === "tilt3d" ? (
+		<Box size={11} />
 	) : (
 		<ZoomIn size={11} />
 	);
@@ -880,6 +885,34 @@ export function V4Timeline({
 		}
 		return index;
 	}, [zoomPills]);
+	const tiltPills = useMemo(
+		(): LanePill[] =>
+			coalesceRegionsForRuler(tl.tilt3DRegions).map((p) => {
+				const maxAngle = Math.round(
+					Math.max(
+						Math.abs(p.member.rotationX),
+						Math.abs(p.member.rotationY),
+						Math.abs(p.member.rotationZ),
+					),
+				);
+				return {
+					id: p.ids[0],
+					kind: "tilt3d",
+					start: p.start,
+					end: p.end,
+					label: `3D ${maxAngle}°`,
+					sourceIds: p.ids,
+				};
+			}),
+		[tl.tilt3DRegions],
+	);
+	const tiltPillBySourceId = useMemo(() => {
+		const index = new Map<string, LanePill>();
+		for (const pill of tiltPills) {
+			for (const sourceId of pill.sourceIds) index.set(sourceId, pill);
+		}
+		return index;
+	}, [tiltPills]);
 	// Ruler ticks are chosen from what is actually ON SCREEN, not from the clip
 	// length: the canvas is widened by 1/navSpan, so the same recording shows one
 	// label per 30s zoomed out and one per tenth of a second zoomed in. The step
@@ -1079,6 +1112,7 @@ export function V4Timeline({
 					await tl.updateAnnotationSpan(pill.id, s * 1000, en * 1000);
 				else if (pill.kind === "cameraFullscreen")
 					await tl.updateCameraFullscreenSpan(pill.id, s * 1000, en * 1000);
+				else if (pill.kind === "tilt3d") await tl.updateTilt3DSpan(pill.id, s * 1000, en * 1000);
 				else {
 					// Trims are stored in source-time per asset but manipulated on the
 					// timeline like every other pill. Ventilate the new span across the
@@ -1934,23 +1968,42 @@ export function V4Timeline({
 							) : null}
 						</div>
 						{showLanes ? (
-							<div
-								className={styles.tlLane}
-								onPointerDown={(event) => event.stopPropagation()}
-								onClick={(event) => {
-									if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
-									const clickedSec = timelineTimeAtClientX(event.clientX);
-									if (clickedSec === null) return;
-									// Keep the full second inside the timeline when clicking near its end.
-									const startSec = Math.min(
-										clickedSec,
-										Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
-									);
-									void tl.addZoom(CLICK_ZOOM_DURATION_SEC, startSec);
-								}}
-							>
-								{renderPills(zoomPills, zoomPillBySourceId, t("hints.clickZoom"))}
-							</div>
+							<>
+								<div
+									className={styles.tlLane}
+									onPointerDown={(event) => event.stopPropagation()}
+									onClick={(event) => {
+										if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
+										const clickedSec = timelineTimeAtClientX(event.clientX);
+										if (clickedSec === null) return;
+										// Keep the full second inside the timeline when clicking near its end.
+										const startSec = Math.min(
+											clickedSec,
+											Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
+										);
+										void tl.addZoom(CLICK_ZOOM_DURATION_SEC, startSec);
+									}}
+								>
+									{renderPills(zoomPills, zoomPillBySourceId, t("hints.clickZoom"))}
+								</div>
+								<div
+									className={styles.tlLane}
+									data-testid="timeline-tilt3d-lane"
+									onPointerDown={(event) => event.stopPropagation()}
+									onClick={(event) => {
+										if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
+										const clickedSec = timelineTimeAtClientX(event.clientX);
+										if (clickedSec === null) return;
+										const startSec = Math.min(
+											clickedSec,
+											Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
+										);
+										void tl.addTilt3D(CLICK_ZOOM_DURATION_SEC, startSec);
+									}}
+								>
+									{renderPills(tiltPills, tiltPillBySourceId, t("hints.clickTilt3D"))}
+								</div>
+							</>
 						) : null}
 					</div>
 				</div>

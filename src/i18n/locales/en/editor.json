@@ -92,7 +92,8 @@
 			"media": "Media",
 			"edit": "Edit",
 			"rec": "Rec"
-		}
+		},
+		"recordScreen": "Record"
 	},
 	"aspectRatio": {
 		"label": "Aspect ratio",

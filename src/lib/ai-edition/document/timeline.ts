@@ -16,7 +16,7 @@ import { createId } from "./ids";
  *  exist" has exactly one definition. `trim` is a source-time cut; the rest are pill-merged
  *  effects (zoom / speed / annotation / camera-fullscreen). Clips are removed via
  *  {@link removeClip}, not here — deleting a clip reflows the whole timeline. */
-export type RegionKind = "zoom" | "trim" | "annotation" | "speed" | "cameraFullscreen";
+export type RegionKind = "zoom" | "trim" | "annotation" | "speed" | "cameraFullscreen" | "tilt3d";
 
 /** Length a clip is given before its media has been probed. Lives here, in the pure
  *  document layer, because that layer decides which clips are still waiting for a real
@@ -247,6 +247,7 @@ function mapAllRegionCollections(
 	const legacy = document.legacyEditor as Record<string, unknown> | null;
 	const speedRegions = legacy?.speedRegions as StoredRegion[] | undefined;
 	const cameraFullscreenRegions = legacy?.cameraFullscreenRegions as StoredRegion[] | undefined;
+	const tilt3DRegions = legacy?.tilt3DRegions as StoredRegion[] | undefined;
 
 	return {
 		...document,
@@ -259,13 +260,14 @@ function mapAllRegionCollections(
 			"ann",
 		) as unknown as AxcutDocument["annotations"],
 		legacyEditor:
-			legacy && (speedRegions || cameraFullscreenRegions)
+			legacy && (speedRegions || cameraFullscreenRegions || tilt3DRegions)
 				? {
 						...legacy,
 						...(speedRegions ? { speedRegions: fn(speedRegions, "speed") } : {}),
 						...(cameraFullscreenRegions
 							? { cameraFullscreenRegions: fn(cameraFullscreenRegions, "camfull") }
 							: {}),
+						...(tilt3DRegions ? { tilt3DRegions: fn(tilt3DRegions, "tilt3d") } : {}),
 					}
 				: document.legacyEditor,
 	};
@@ -504,6 +506,7 @@ function anchoredRegionsOf(document: AxcutDocument): Array<{ id: string; clipId:
 		document.annotations as unknown as StoredRegion[],
 		(legacy?.speedRegions as StoredRegion[] | undefined) ?? [],
 		(legacy?.cameraFullscreenRegions as StoredRegion[] | undefined) ?? [],
+		(legacy?.tilt3DRegions as StoredRegion[] | undefined) ?? [],
 	];
 	return collections
 		.flat()
@@ -1020,6 +1023,14 @@ export function removeRegion(document: AxcutDocument, kind: RegionKind, id: stri
 				id,
 			);
 			return { ...document, legacyEditor: { ...legacy, cameraFullscreenRegions: prev } };
+		}
+		case "tilt3d": {
+			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = dropPillById(
+				(legacy.tilt3DRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
+				id,
+			);
+			return { ...document, legacyEditor: { ...legacy, tilt3DRegions: prev } };
 		}
 		default: {
 			// ponytail: exhaustive — TS errors here if a new RegionKind is added.

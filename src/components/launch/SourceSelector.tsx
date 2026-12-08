@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useScopedT } from "@/contexts/I18nContext";
 import { Button } from "../ui/button";
@@ -15,6 +16,7 @@ interface DesktopSource {
 export function SourceSelector() {
 	const t = useScopedT("launch");
 	const tc = useScopedT("common");
+	const td = useScopedT("dialogs");
 	const preferredSourceKind = new URLSearchParams(window.location.search).get(
 		"preferredSourceKind",
 	);
@@ -61,6 +63,21 @@ export function SourceSelector() {
 		void fetchSources();
 	}, [fetchSources]);
 
+	useEffect(() => {
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				window.close();
+			}
+		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, []);
+
+	const handleClose = () => window.close();
+	const handleOpenSettings = () => {
+		void window.electronAPI?.openScreenRecordingSettings?.();
+	};
+
 	const screenSources = sources.filter((s) => s.id.startsWith("screen:"));
 	const windowSources = sources.filter((s) => s.id.startsWith("window:"));
 	const hasNoSources = !loading && sources.length === 0;
@@ -73,9 +90,19 @@ export function SourceSelector() {
 	if (loading) {
 		return (
 			<div
-				className={`h-full flex items-center justify-center ${styles.glassContainer}`}
+				className={`relative h-full flex items-center justify-center ${styles.glassContainer} ${styles.dragRegion}`}
 				style={{ minHeight: "100vh" }}
 			>
+				<button
+					type="button"
+					data-testid="source-selector-close-button"
+					aria-label={tc("actions.close")}
+					title={tc("actions.close")}
+					onClick={handleClose}
+					className={`absolute top-3 right-3 ${styles.closeBtn}`}
+				>
+					<X size={16} />
+				</button>
 				<div className="text-center">
 					<div className="animate-spin duration-500 rounded-[50%] h-6 w-6 border-2 border-b-transparent border-[#27e0c1] mx-auto mb-2" />
 					<p className="text-xs text-[#828c99]">{t("sourceSelector.loading")}</p>
@@ -87,9 +114,19 @@ export function SourceSelector() {
 	if (hasNoSources) {
 		return (
 			<div
-				className={`h-full flex items-center justify-center ${styles.glassContainer}`}
+				className={`relative h-full flex items-center justify-center ${styles.glassContainer} ${styles.dragRegion}`}
 				style={{ minHeight: "100vh" }}
 			>
+				<button
+					type="button"
+					data-testid="source-selector-close-button"
+					aria-label={tc("actions.close")}
+					title={tc("actions.close")}
+					onClick={handleClose}
+					className={`absolute top-3 right-3 ${styles.closeBtn}`}
+				>
+					<X size={16} />
+				</button>
 				<div className="max-w-[320px] px-6 text-center">
 					<h2 className="text-sm font-semibold text-[#ffffff]">{t("sourceSelector.emptyTitle")}</h2>
 					<p className="mt-2 text-xs leading-5 text-[#828c99]">
@@ -97,12 +134,32 @@ export function SourceSelector() {
 							? t("sourceSelector.loadFailedDescription")
 							: t("sourceSelector.emptyDescription")}
 					</p>
-					<Button
-						onClick={() => void fetchSources()}
-						className="mt-4 h-8 rounded-[9px] bg-[#27e0c1] px-5 text-[11px] font-semibold text-[#001b16] transition-transform duration-150 hover:bg-[#8af7e3] active:scale-95"
+					<div
+						className={`mt-4 flex flex-wrap items-center justify-center gap-2.5 ${styles.noDrag}`}
 					>
-						{tc("actions.reload")}
-					</Button>
+						<Button
+							data-testid="source-selector-cancel-button"
+							variant="ghost"
+							onClick={handleClose}
+							className="h-8 rounded-[9px] border border-[#333a45] px-4 text-[11px] font-medium text-[#f5f7fa] transition-colors duration-150 hover:bg-[#1a1e25] hover:text-[#f5f7fa]"
+						>
+							{tc("actions.cancel")}
+						</Button>
+						<Button
+							data-testid="source-selector-open-settings-button"
+							variant="ghost"
+							onClick={handleOpenSettings}
+							className="h-8 rounded-[9px] border border-[#333a45] bg-[#232830] px-4 text-[11px] font-medium text-[#f5f7fa] transition-colors duration-150 hover:bg-[#2c323d] hover:text-[#ffffff]"
+						>
+							{td("permissions.screenRecording.openSettings")}
+						</Button>
+						<Button
+							onClick={() => void fetchSources()}
+							className="h-8 rounded-[9px] bg-[#27e0c1] px-5 text-[11px] font-semibold text-[#001b16] transition-transform duration-150 hover:bg-[#8af7e3] active:scale-95"
+						>
+							{tc("actions.reload")}
+						</Button>
+					</div>
 				</div>
 			</div>
 		);
@@ -151,20 +208,34 @@ export function SourceSelector() {
 				}
 				className="flex-1 flex flex-col min-h-0"
 			>
-				<TabsList className="flex items-center gap-1.5 h-auto p-3.5 rounded-none bg-transparent border-b border-[#191d24] flex-shrink-0">
-					<TabsTrigger
-						value="screens"
-						className="flex-1 h-10 rounded-[11px] text-[13.5px] font-medium text-[#828c99] border border-transparent transition-all data-[state=active]:bg-[#232830] data-[state=active]:border-[#333a45] data-[state=active]:text-[#ffffff] data-[state=active]:font-semibold data-[state=active]:shadow-none"
+				<div
+					className={`flex items-center gap-2 p-3.5 border-b border-[#191d24] flex-shrink-0 ${styles.dragRegion}`}
+				>
+					<TabsList className="flex flex-1 items-center gap-1.5 h-auto p-0 rounded-none bg-transparent">
+						<TabsTrigger
+							value="screens"
+							className={`flex-1 h-10 rounded-[11px] text-[13.5px] font-medium text-[#828c99] border border-transparent transition-all data-[state=active]:bg-[#232830] data-[state=active]:border-[#333a45] data-[state=active]:text-[#ffffff] data-[state=active]:font-semibold data-[state=active]:shadow-none ${styles.noDrag}`}
+						>
+							{t("sourceSelector.screens", { count: String(screenSources.length) })}
+						</TabsTrigger>
+						<TabsTrigger
+							value="windows"
+							className={`flex-1 h-10 rounded-[11px] text-[13.5px] font-medium text-[#828c99] border border-transparent transition-all data-[state=active]:bg-[#232830] data-[state=active]:border-[#333a45] data-[state=active]:text-[#ffffff] data-[state=active]:font-semibold data-[state=active]:shadow-none ${styles.noDrag}`}
+						>
+							{t("sourceSelector.windows", { count: String(windowSources.length) })}
+						</TabsTrigger>
+					</TabsList>
+					<button
+						type="button"
+						data-testid="source-selector-close-button"
+						aria-label={tc("actions.close")}
+						title={tc("actions.close")}
+						onClick={handleClose}
+						className={styles.closeBtn}
 					>
-						{t("sourceSelector.screens", { count: String(screenSources.length) })}
-					</TabsTrigger>
-					<TabsTrigger
-						value="windows"
-						className="flex-1 h-10 rounded-[11px] text-[13.5px] font-medium text-[#828c99] border border-transparent transition-all data-[state=active]:bg-[#232830] data-[state=active]:border-[#333a45] data-[state=active]:text-[#ffffff] data-[state=active]:font-semibold data-[state=active]:shadow-none"
-					>
-						{t("sourceSelector.windows", { count: String(windowSources.length) })}
-					</TabsTrigger>
-				</TabsList>
+						<X size={16} />
+					</button>
+				</div>
 				<div className="flex-1 min-h-0 px-[18px] pt-[18px] pb-1.5">
 					<TabsContent value="screens" className="h-full mt-0">
 						<div

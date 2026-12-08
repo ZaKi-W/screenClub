@@ -15,7 +15,8 @@
 		"pressTrim": "Press T to add trim",
 		"pressAnnotation": "Press A to add annotation",
 		"pressSpeed": "Press S to add speed",
-		"pressCameraFullscreen": "Press C to add a Full Camera segment"
+		"pressCameraFullscreen": "Press C to add a Full Camera segment",
+		"clickTilt3D": "Click to add 3D tilt"
 	},
 	"labels": {
 		"pan": "Pan",

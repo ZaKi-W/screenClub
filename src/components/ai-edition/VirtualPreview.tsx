@@ -32,9 +32,12 @@ import {
 } from "@/lib/ai-edition/timeline/virtual-preview";
 import {
 	computePreparedZoomPreviewTransform,
+	createZoomPreviewFollowState,
 	IDENTITY_ZOOM_TRANSFORM,
 	prepareZoomPreviewRegions,
+	resetZoomPreviewFollowState,
 } from "@/lib/ai-edition/timeline/zoom-preview";
+import { useCursorRecordingData } from "@/native/hooks/useCursorRecordingData";
 import { CursorDomOverlay } from "./CursorDomOverlay";
 import styles from "./VirtualPreview.module.css";
 
@@ -93,6 +96,7 @@ export function VirtualPreview({
 	clockRef,
 }: VirtualPreviewProps) {
 	const screenAnimationStyle = useEditorSettingsValue((settings) => settings.screenAnimationStyle);
+	const autoFocusAll = useEditorSettingsValue((settings) => settings.autoFocusAll);
 	const cursorShow = useEditorSettingsValue((settings) => settings.cursorShow);
 	const cursorTheme = useEditorSettingsValue((settings) => settings.cursorTheme);
 	const cursorSize = useEditorSettingsValue((settings) => settings.cursor.size);
@@ -144,6 +148,9 @@ export function VirtualPreview({
 
 	const virtualDurationSec = useMemo(() => totalVirtualDuration(clips), [clips]);
 	const activeSource = videoSources[sourceIndex] ?? null;
+	const { data: cursorRecordingData } = useCursorRecordingData(activeSource?.sourcePath ?? null);
+	const cursorSamples = cursorRecordingData?.samples;
+	const zoomFollowStateRef = useRef(createZoomPreviewFollowState());
 
 	// Drive visual presentation from an independent 60 Hz display clock. Screen
 	// recordings are commonly VFR, so requestVideoFrameCallback can pause for tens or
@@ -190,7 +197,10 @@ export function VirtualPreview({
 	const preparedSpeedRegions = useMemo(() => prepareSpeedRegions(speedRegions), [speedRegions]);
 	const preparedSpeedRegionsRef = useRef(preparedSpeedRegions);
 	preparedSpeedRegionsRef.current = preparedSpeedRegions;
-	const preparedZoomRegions = useMemo(() => prepareZoomPreviewRegions(zoomRegions), [zoomRegions]);
+	const preparedZoomRegions = useMemo(
+		() => prepareZoomPreviewRegions(zoomRegions, autoFocusAll),
+		[zoomRegions, autoFocusAll],
+	);
 	// Same reasoning as `clipsRef` above, for the one thing the rAF calls rather than reads:
 	// `seekToVirtualTime` is a `useCallback` whose deps include `clips`, so it takes a new
 	// identity on every clip mutation — a REORDER included. The rAF below is deliberately
@@ -486,8 +496,10 @@ export function VirtualPreview({
 	useEffect(() => {
 		const frame = videoFrameRef.current;
 		if (!frame) return;
+		resetZoomPreviewFollowState(zoomFollowStateRef.current);
 		const paint = () => {
 			const visualTimeSec = clockRef?.current.virtualTimeSec ?? virtualTimeSecRef.current;
+			const sourceTimeSec = clockRef?.current.sourceTimeSec ?? visualTimeSec;
 			const activeSpeedRegion = findActivePreparedSpeedRegion(
 				preparedSpeedRegionsRef.current,
 				Math.round(visualTimeSec * 1000),
@@ -499,15 +511,17 @@ export function VirtualPreview({
 					: computePreparedZoomPreviewTransform(
 							preparedZoomRegions,
 							visualTimeSec * 1000,
-							undefined,
+							cursorSamples,
 							playbackRate,
 							screenAnimationStyle,
+							sourceTimeSec * 1000,
+							zoomFollowStateRef.current,
 						);
 			frame.style.transform = `translate(${transform.translateXPercent}%, ${transform.translateYPercent}%) scale(${transform.scale})`;
 		};
 		paint();
 		return clockRef?.subscribe(paint);
-	}, [clockRef, preparedZoomRegions, screenAnimationStyle]);
+	}, [clockRef, preparedZoomRegions, screenAnimationStyle, cursorSamples]);
 
 	const seekToVirtualTime = useCallback(
 		(nextVirtualTimeSec: number, preservePlayback = false, forceResume = false) => {

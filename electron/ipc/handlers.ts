@@ -1896,6 +1896,21 @@ export function registerIpcHandlers(
 		return access;
 	});
 
+	ipcMain.handle("open-screen-recording-settings", async () => {
+		if (process.platform !== "darwin") {
+			return { success: false };
+		}
+		try {
+			await shell.openExternal(
+				"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+			);
+			return { success: true };
+		} catch (error) {
+			console.error("Failed to open macOS screen recording settings:", error);
+			return { success: false, error: String(error) };
+		}
+	});
+
 	ipcMain.handle("open-source-selector", async (_event, requestedKind?: unknown) => {
 		const preferredSourceKind =
 			requestedKind === "screen" || requestedKind === "window" ? requestedKind : undefined;

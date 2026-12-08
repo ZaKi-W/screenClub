@@ -1,11 +1,14 @@
 import {
 	Activity,
+	Box,
 	Captions as CaptionsIcon,
 	ChevronRight,
 	FileText,
 	Layout as LayoutIcon,
 	Maximize2,
 	MousePointer2,
+	Plus,
+	RotateCcw,
 	Scissors,
 	SlidersHorizontal,
 	Trash2,
@@ -34,8 +37,20 @@ import {
 } from "@/lib/ai-edition/annotations/textAnimation";
 import type { AxcutAnnotationRegion } from "@/lib/ai-edition/schema";
 import { rafCoalesce } from "@/lib/ai-edition/store/rafCoalesce";
-import { useEditorSettingsValue } from "@/lib/ai-edition/store/useEditorSettings";
+import {
+	useEditorSettings,
+	useEditorSettingsValue,
+} from "@/lib/ai-edition/store/useEditorSettings";
 import type { useTimeline } from "@/lib/ai-edition/store/useTimeline";
+import {
+	TILT_3D_ANGLE_BOUNDS,
+	TILT_3D_PRESET_ORDER,
+	TILT_3D_PRESETS,
+	TILT_3D_SCALE_BOUNDS,
+	TILT_3D_TRANSLATE_BOUNDS,
+	type Tilt3DConfig,
+	ZERO_TILT_3D_CONFIG,
+} from "@/lib/ai-edition/timeline/tilt3d";
 import { coalescedTrimGroups } from "@/lib/ai-edition/timeline/trim-mapping";
 import { TRANSCRIPTION_FEATURE_ENABLED } from "@/lib/featureFlags";
 import { CaptionsPane } from "../CaptionsPane";
@@ -59,6 +74,7 @@ export type Facet =
 	| "layout"
 	| "cursor"
 	| "animation"
+	| "tilt3d"
 	| "captions"
 	| "transcript";
 
@@ -67,6 +83,7 @@ const FACETS: Array<{ id: Facet; labelKey: string; icon: typeof SlidersHorizonta
 	{ id: "layout", labelKey: "layout.title", icon: LayoutIcon },
 	{ id: "cursor", labelKey: "cursor.title", icon: MousePointer2 },
 	{ id: "animation", labelKey: "animation.title", icon: Activity },
+	{ id: "tilt3d", labelKey: "tilt3d.title", icon: Box },
 	...(TRANSCRIPTION_FEATURE_ENABLED
 		? [
 				{ id: "captions" as const, labelKey: "facets.captions", icon: CaptionsIcon },
@@ -118,6 +135,7 @@ export function FloatingInspector({
 							facet={visibleFacet}
 							onCollapse={onToggleOpen}
 							transcriptProps={transcriptProps}
+							tl={tl}
 						/>
 					)}
 				</div>
@@ -865,6 +883,38 @@ function SelectionPane({ tl, onClose }: { tl: TimelineApi; onClose: () => void }
 		);
 	}
 
+	if (selection.kind === "tilt3d") {
+		const region = tl.tilt3DRegions.find((r) => r.id === selection.id);
+		if (!region) return null;
+		return (
+			<div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+				{paneHeader(<Box size={15} />, ts("tilt3d.title"), onClose, tc("actions.close"))}
+				<div style={bodyStyle}>
+					<Tilt3DEditor
+						config={{
+							preset: region.preset,
+							rotationX: region.rotationX,
+							rotationY: region.rotationY,
+							rotationZ: region.rotationZ,
+							scale: region.scale ?? 1,
+							translateX: region.translateX ?? 0,
+							translateY: region.translateY ?? 0,
+						}}
+						onChangeLive={(patch) => tl.updateTilt3DLive(region.id, patch)}
+						onCommit={(patch) => {
+							if (patch) void tl.updateTilt3D(region.id, patch);
+							else void tl.commitTilt3D();
+						}}
+					/>
+					<button type="button" onClick={deleteAndClose} style={deleteBtnStyle}>
+						<Trash2 size={14} />
+						{te("inspector.deleteRegion")}
+					</button>
+				</div>
+			</div>
+		);
+	}
+
 	if (selection.kind === "cameraFullscreen") {
 		const region = tl.cameraFullscreenRegions.find((c) => c.id === selection.id);
 		if (!region) return null;
@@ -939,14 +989,237 @@ const secondaryBtnStyle: React.CSSProperties = {
 	cursor: "pointer",
 };
 
+const ZERO_SNAP_THRESHOLD = 2;
+const snapNearZero = (val: number) => (Math.abs(val) <= ZERO_SNAP_THRESHOLD ? 0 : val);
+
+function Tilt3DEditor({
+	config,
+	onChangeLive,
+	onCommit,
+}: {
+	config: Tilt3DConfig;
+	onChangeLive: (patch: Partial<Tilt3DConfig>) => void;
+	onCommit: (patch?: Partial<Tilt3DConfig>) => void;
+}) {
+	const ts = useScopedT("settings");
+	return (
+		<>
+			<div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+				<span style={{ fontSize: 12.5, color: "var(--fg-2)", fontWeight: 500 }}>
+					{ts("tilt3d.direction")}
+				</span>
+				<div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6 }}>
+					{TILT_3D_PRESET_ORDER.map((presetId) => {
+						const active = config.preset === presetId;
+						return (
+							<button
+								key={presetId}
+								type="button"
+								aria-pressed={active}
+								onClick={() =>
+									onCommit({
+										preset: presetId,
+										...TILT_3D_PRESETS[presetId],
+									})
+								}
+								style={{
+									height: 32,
+									padding: "0 8px",
+									borderRadius: 8,
+									border: active ? "1px solid var(--accent)" : "1px solid var(--border)",
+									background: active ? "var(--accent-soft)" : "var(--surface)",
+									color: active ? "var(--accent)" : "var(--fg-2)",
+									font: "600 12px var(--font-display)",
+									cursor: "pointer",
+									whiteSpace: "nowrap",
+									overflow: "hidden",
+									textOverflow: "ellipsis",
+								}}
+							>
+								{ts(`tilt3d.presets.${presetId}`)}
+							</button>
+						);
+					})}
+					<button
+						type="button"
+						onClick={() => onCommit({ ...ZERO_TILT_3D_CONFIG })}
+						title={ts("tilt3d.reset")}
+						style={{
+							height: 32,
+							padding: "0 8px",
+							borderRadius: 8,
+							border: "1px solid var(--border)",
+							background: "var(--surface)",
+							color: "var(--muted)",
+							font: "500 12px var(--font-display)",
+							cursor: "pointer",
+							display: "inline-flex",
+							alignItems: "center",
+							justifyContent: "center",
+							gap: 4,
+						}}
+					>
+						<RotateCcw size={12} />
+						{ts("tilt3d.reset")}
+					</button>
+				</div>
+			</div>
+			<SliderCell
+				label={ts("tilt3d.scale")}
+				value={config.scale ?? 1}
+				min={TILT_3D_SCALE_BOUNDS.min}
+				max={TILT_3D_SCALE_BOUNDS.max}
+				step={0.05}
+				decimals={2}
+				suffix="×"
+				onChange={(val) => onChangeLive({ scale: val })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("tilt3d.rotationY")}
+				value={config.rotationY}
+				min={TILT_3D_ANGLE_BOUNDS.rotationY.min}
+				max={TILT_3D_ANGLE_BOUNDS.rotationY.max}
+				step={1}
+				suffix="°"
+				onChange={(val) => onChangeLive({ preset: "custom", rotationY: snapNearZero(val) })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("tilt3d.rotationX")}
+				value={config.rotationX}
+				min={TILT_3D_ANGLE_BOUNDS.rotationX.min}
+				max={TILT_3D_ANGLE_BOUNDS.rotationX.max}
+				step={1}
+				suffix="°"
+				onChange={(val) => onChangeLive({ preset: "custom", rotationX: snapNearZero(val) })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("tilt3d.rotationZ")}
+				value={config.rotationZ}
+				min={TILT_3D_ANGLE_BOUNDS.rotationZ.min}
+				max={TILT_3D_ANGLE_BOUNDS.rotationZ.max}
+				step={1}
+				suffix="°"
+				onChange={(val) => onChangeLive({ preset: "custom", rotationZ: snapNearZero(val) })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("tilt3d.translateX")}
+				value={config.translateX ?? 0}
+				min={TILT_3D_TRANSLATE_BOUNDS.min}
+				max={TILT_3D_TRANSLATE_BOUNDS.max}
+				step={1}
+				suffix="%"
+				onChange={(val) => onChangeLive({ translateX: snapNearZero(val) })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("tilt3d.translateY")}
+				value={config.translateY ?? 0}
+				min={TILT_3D_TRANSLATE_BOUNDS.min}
+				max={TILT_3D_TRANSLATE_BOUNDS.max}
+				step={1}
+				suffix="%"
+				onChange={(val) => onChangeLive({ translateY: snapNearZero(val) })}
+				onCommit={() => onCommit()}
+			/>
+		</>
+	);
+}
+
+function Tilt3DFacetPane({ tl }: { tl: TimelineApi }) {
+	const ts = useScopedT("settings");
+	const { settings, setLive, commit, set } = useEditorSettings();
+	const currentConfig = settings.defaultTilt3D;
+	return (
+		<div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+			<header
+				style={{
+					display: "flex",
+					alignItems: "center",
+					gap: 8,
+					padding: "14px 44px 12px 16px",
+					borderBottom: "1px solid var(--border-soft)",
+					flexShrink: 0,
+				}}
+			>
+				<span style={{ display: "grid", placeItems: "center", color: "var(--muted)" }}>
+					<Box size={15} />
+				</span>
+				<h2
+					style={{
+						margin: 0,
+						flex: 1,
+						fontSize: 14,
+						fontWeight: 600,
+						color: "var(--fg-emphasis)",
+						letterSpacing: "-0.01em",
+					}}
+				>
+					{ts("tilt3d.title")}
+				</h2>
+			</header>
+			<div
+				style={{
+					padding: 16,
+					display: "flex",
+					flexDirection: "column",
+					gap: 14,
+					overflowY: "auto",
+					minHeight: 0,
+				}}
+			>
+				<p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: "var(--muted)" }}>
+					{ts("tilt3d.description")}
+				</p>
+				<Tilt3DEditor
+					config={currentConfig}
+					onChangeLive={(patch) => setLive({ defaultTilt3D: { ...currentConfig, ...patch } })}
+					onCommit={(patch) => {
+						if (patch) void set({ defaultTilt3D: { ...currentConfig, ...patch } });
+						else void commit();
+					}}
+				/>
+				<button
+					type="button"
+					onClick={() => void tl.addTilt3D(undefined, undefined, currentConfig)}
+					disabled={!tl.hasDoc || tl.clips.length === 0}
+					style={{
+						display: "inline-flex",
+						alignItems: "center",
+						justifyContent: "center",
+						gap: 6,
+						height: 36,
+						padding: "0 14px",
+						borderRadius: 10,
+						border: "1px solid var(--accent)",
+						background: "var(--accent)",
+						color: "#fff",
+						font: "600 13px var(--font-display)",
+						cursor: !tl.hasDoc || tl.clips.length === 0 ? "not-allowed" : "pointer",
+						opacity: !tl.hasDoc || tl.clips.length === 0 ? 0.5 : 1,
+					}}
+				>
+					<Plus size={14} />
+					{ts("tilt3d.addAtPlayhead")}
+				</button>
+			</div>
+		</div>
+	);
+}
+
 function FacetBody({
 	facet,
 	onCollapse,
 	transcriptProps,
+	tl,
 }: {
 	facet: Facet;
 	onCollapse: () => void;
 	transcriptProps: TranscriptProps;
+	tl: TimelineApi;
 }) {
 	const te = useScopedT("editor");
 	// A small collapse affordance floated over the reused pane header.
@@ -980,6 +1253,7 @@ function FacetBody({
 	if (facet === "layout") return wrap(collapse, <LayoutPane />);
 	if (facet === "cursor") return wrap(collapse, <CursorPane />);
 	if (facet === "animation") return wrap(collapse, <AnimationPane />);
+	if (facet === "tilt3d") return wrap(collapse, <Tilt3DFacetPane tl={tl} />);
 	if (facet === "transcript") return wrap(collapse, <TranscriptPane {...transcriptProps} />);
 	return wrap(collapse, <CaptionsPane />);
 }

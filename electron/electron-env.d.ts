@@ -254,6 +254,7 @@ interface Window {
 		}>;
 		onStopRecordingFromTray: (callback: () => void) => () => void;
 		openExternalUrl: (url: string) => Promise<{ success: boolean; error?: string }>;
+		openScreenRecordingSettings: () => Promise<{ success: boolean; error?: string }>;
 		pickExportSavePath: (
 			fileName: string,
 			exportFolder?: string,

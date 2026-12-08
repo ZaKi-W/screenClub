@@ -117,7 +117,7 @@ function createWindow() {
 		return;
 	}
 
-	mainWindow = createHudOverlayWindow();
+	createEditorWindowWrapper();
 }
 
 function showMainWindow() {
@@ -424,7 +424,7 @@ function forceCloseEditorWindow(windowToClose: BrowserWindow | null) {
 }
 
 function createEditorWindowWrapper() {
-	if (mainWindow) {
+	if (mainWindow && !mainWindow.isDestroyed()) {
 		isForceClosing = true;
 		mainWindow.close();
 		isForceClosing = false;
@@ -653,13 +653,13 @@ appReady?.then(async () => {
 	await ensureRecordingsDir();
 
 	function switchToHudWrapper() {
-		if (mainWindow) {
+		if (mainWindow && !mainWindow.isDestroyed()) {
 			isForceClosing = true;
 			mainWindow.close();
 			isForceClosing = false;
 			mainWindow = null;
 		}
-		showMainWindow();
+		mainWindow = createHudOverlayWindow();
 	}
 
 	registerIpcHandlers(

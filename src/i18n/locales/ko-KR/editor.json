@@ -92,7 +92,8 @@
 			"media": "미디어",
 			"edit": "편집",
 			"rec": "녹화"
-		}
+		},
+		"recordScreen": "녹화"
 	},
 	"aspectRatio": {
 		"label": "화면 비율",

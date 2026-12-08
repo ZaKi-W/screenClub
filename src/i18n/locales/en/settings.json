@@ -334,5 +334,25 @@
 		"lineLength": "Line length",
 		"minWords": "Min words per line",
 		"maxWords": "Max words per line"
+	},
+	"tilt3d": {
+		"title": "3D Tilt",
+		"description": "Add 3D tilt spans on the dedicated timeline track below. Configure direction and angles here — works alongside zoom.",
+		"direction": "Direction",
+		"reset": "Reset",
+		"rotationY": "Horizontal tilt (Y)",
+		"rotationX": "Vertical tilt (X)",
+		"rotationZ": "Roll (Z)",
+		"addAtPlayhead": "Add 3D tilt at playhead",
+		"presets": {
+			"left": "Left",
+			"right": "Right",
+			"up": "Up",
+			"down": "Down",
+			"iso": "Isometric"
+		},
+		"scale": "Zoom scale",
+		"translateX": "Horizontal offset (X)",
+		"translateY": "Vertical offset (Y)"
 	}
 }

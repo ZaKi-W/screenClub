@@ -777,8 +777,13 @@ export function NewEditorShell() {
 				annotations: [...doc.annotations, ...anchored] as typeof doc.annotations,
 			});
 		} else {
-			// speed and cameraFullscreen are both plain spans on legacyEditor.
-			const key = snapshot.kind === "speed" ? "speedRegions" : "cameraFullscreenRegions";
+			// speed, cameraFullscreen and tilt3d are all plain spans on legacyEditor.
+			const key =
+				snapshot.kind === "speed"
+					? "speedRegions"
+					: snapshot.kind === "tilt3d"
+						? "tilt3DRegions"
+						: "cameraFullscreenRegions";
 			const legacy = (doc.legacyEditor as Record<string, unknown>) ?? {};
 			const prev = (legacy[key] as unknown[]) ?? [];
 			await saveDocument({
@@ -825,7 +830,9 @@ export function NewEditorShell() {
 					? tl.annotationRegions
 					: sel.kind === "speed"
 						? tl.speedRegions
-						: tl.cameraFullscreenRegions;
+						: sel.kind === "tilt3d"
+							? tl.tilt3DRegions
+							: tl.cameraFullscreenRegions;
 		const region = (source as Array<{ id: string }>).find((r) => r.id === sel.id);
 		if (!region) return;
 		copyRegion({ kind: sel.kind, region: region as unknown as Record<string, unknown> });
@@ -1013,7 +1020,7 @@ export function NewEditorShell() {
 	]);
 
 	const showTimeline = mode !== "rec";
-	const timelineRow = mode === "media" ? "188px" : "216px";
+	const timelineRow = mode === "media" ? "188px" : "268px";
 	const bodyColumns = mode === "edit" && chatOpen ? `${chatWidthPx}px 1fr` : "1fr";
 
 	// Drag the chat/stage divider to resize the agent column. Pointer-driven
@@ -1088,6 +1095,11 @@ export function NewEditorShell() {
 					newProject: () => setNewProjectOpen(true),
 					save: () => void handleSave(),
 					export: handleExport,
+					openRecorder: () => {
+						void window.electronAPI?.switchToHud?.().catch((err) => {
+							console.error("Failed to open recorder HUD:", err);
+						});
+					},
 					openSettings: handleOpenSettings,
 					renameProject: handleRenameProject,
 					toggleChat: () => setChatOpen((v) => !v),
@@ -1147,6 +1159,7 @@ export function NewEditorShell() {
 									zoomRegions={tl.zoomRegions}
 									speedRegions={tl.speedRegions}
 									cameraFullscreenRegions={tl.cameraFullscreenRegions}
+									tilt3DRegions={tl.tilt3DRegions}
 									trimRanges={tl.trimRanges}
 									selectedZoomRegionId={tl.selection?.kind === "zoom" ? tl.selection.id : null}
 									onZoomFocusChange={tl.updateZoomFocusLive}

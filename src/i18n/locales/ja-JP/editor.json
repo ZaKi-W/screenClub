@@ -92,7 +92,8 @@
 			"media": "メディア",
 			"edit": "編集",
 			"rec": "録画"
-		}
+		},
+		"recordScreen": "録画"
 	},
 	"aspectRatio": {
 		"label": "アスペクト比",

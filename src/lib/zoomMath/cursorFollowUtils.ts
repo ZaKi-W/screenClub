@@ -1,8 +1,14 @@
-import type { CursorTelemetryPoint, ZoomFocus } from "@/components/video-editor/types";
+import type { ZoomFocus } from "@/components/video-editor/types";
+
+export interface CursorFocusSample {
+	timeMs: number;
+	cx: number;
+	cy: number;
+}
 
 /** Binary-search the sorted telemetry and lerp the cursor position at the given playback time. */
 export function interpolateCursorAt(
-	telemetry: CursorTelemetryPoint[],
+	telemetry: readonly CursorFocusSample[],
 	timeMs: number,
 ): ZoomFocus | null {
 	if (telemetry.length === 0) return null;
