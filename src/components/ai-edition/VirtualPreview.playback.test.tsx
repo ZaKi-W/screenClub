@@ -3,6 +3,7 @@ import "@testing-library/jest-dom";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { performanceBaseline } from "@/lib/ai-edition/perf/performanceBaseline";
 import type { AxcutClip, AxcutTrimRange } from "@/lib/ai-edition/schema";
 import { type VideoSource, VirtualPreview } from "./VirtualPreview";
 
@@ -24,6 +25,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	performanceBaseline.stop();
 	cleanup();
 	vi.unstubAllGlobals();
 });
@@ -252,5 +254,59 @@ describe("VirtualPreview playback across a clip boundary", () => {
 		tick();
 		expect(video.currentTime).toBe(6); // jumped to where clip_1's content resumes
 		expect(video.pauseCalls).toHaveLength(0);
+	});
+});
+
+describe("VirtualPreview seek diagnostics", () => {
+	beforeEach(() => {
+		performanceBaseline.start({
+			appVersion: "test",
+			commit: "test",
+			build: "development",
+			device: "test",
+			os: "test",
+			memoryGB: 16,
+			material: "test",
+			previewWidth: 800,
+			previewHeight: 450,
+			previewMode: "performance",
+			power: "test",
+			scenario: "test",
+		});
+	});
+
+	it("only completes the latest seek and ignores a stale source position", () => {
+		const sources: VideoSource[] = [{ id: "a1", src: "file:///tmp/a1.mp4", label: "a1" }];
+		const clips = [clip("clip_1", "a1", 0, 10, 0)];
+		const props = { videoSources: sources, clips };
+		const { container, rerender } = render(<VirtualPreview {...props} />);
+		const element = container.querySelector("video") as HTMLVideoElement;
+		const video = driveVideo(element);
+		rerender(<VirtualPreview {...props} seekTarget={{ timeSec: 2, requestId: 1 }} />);
+		rerender(<VirtualPreview {...props} seekTarget={{ timeSec: 4, requestId: 2 }} />);
+		video.seekTo(2);
+		fireEvent.seeked(element);
+		expect(performanceBaseline.snapshot().metrics["interaction.seekToSeekedMs"]).toBeUndefined();
+		video.seekTo(4);
+		fireEvent.seeked(element);
+		const report = performanceBaseline.snapshot();
+		expect(report.metrics["interaction.seekRequests"].sum).toBe(2);
+		expect(report.metrics["interaction.seekSuperseded"].sum).toBe(1);
+		expect(report.metrics["interaction.seekToSeekedMs"].count).toBe(1);
+	});
+
+	it("does not complete a seeked event from a different asset", () => {
+		const sources: VideoSource[] = [{ id: "a1", src: "file:///tmp/a1.mp4", label: "a1" }];
+		// A clip whose source is unavailable must not attribute the still-mounted a1
+		// element's seeked event to a2, even if its source time matches.
+		const clips = [clip("clip_1", "a1", 0, 10, 0), clip("clip_2", "a2", 0, 10, 10)];
+		const props = { videoSources: sources, clips };
+		const { container, rerender } = render(<VirtualPreview {...props} />);
+		const element = container.querySelector("video") as HTMLVideoElement;
+		driveVideo(element);
+		rerender(<VirtualPreview {...props} seekTarget={{ timeSec: 11, requestId: 1 }} />);
+		expect(element.currentTime).toBe(1);
+		fireEvent.seeked(element);
+		expect(performanceBaseline.snapshot().metrics["interaction.seekToSeekedMs"]).toBeUndefined();
 	});
 });

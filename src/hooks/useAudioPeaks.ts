@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { performanceBaseline } from "@/lib/ai-edition/perf/performanceBaseline";
 import { materializeLocalSourceFile, releaseLocalSourceFile } from "@/lib/exporter/localSourceFile";
 import { MAX_IN_MEMORY_SOURCE_BYTES } from "@/lib/exporter/sourceFileLimits";
 import { loadFileAsArrayBuffer } from "@/lib/exporter/streamingDecoder";
@@ -162,6 +163,9 @@ const peaksInFlight = new Map<string, Promise<Float32Array>>();
 
 function getCachedPeaks(videoUrl: string): Float32Array | undefined {
 	const cached = peaksCache.get(videoUrl);
+	performanceBaseline.record(cached ? "audioPeaks.cacheHit" : "audioPeaks.cacheMiss", 1);
+	performanceBaseline.record("audioPeaks.cacheEntries", peaksCache.size);
+	performanceBaseline.record("audioPeaks.inFlight", peaksInFlight.size);
 	if (!cached) return undefined;
 	// Refresh insertion order so the bounded cache behaves as an LRU.
 	peaksCache.delete(videoUrl);
@@ -177,6 +181,7 @@ function setCachedPeaks(videoUrl: string, peaks: Float32Array): void {
 		if (oldest === undefined) break;
 		peaksCache.delete(oldest);
 	}
+	performanceBaseline.record("audioPeaks.cacheEntries", peaksCache.size);
 }
 
 function peaksRequestKey(videoUrl: string, durationSec?: number): string {
@@ -192,7 +197,10 @@ function loadPeaks(videoUrl: string, durationSec?: number): Promise<Float32Array
 	if (cached) return Promise.resolve(cached);
 	const requestKey = peaksRequestKey(videoUrl, durationSec);
 	const existing = peaksInFlight.get(requestKey);
-	if (existing) return existing;
+	if (existing) {
+		performanceBaseline.record("audioPeaks.inFlightReuse", 1);
+		return existing;
+	}
 	// Deliberately NOT wired to any component's AbortSignal: the work is shared,
 	// so one subscriber unmounting must not cancel it for the others. An unmount
 	// drops the result instead — and the cache means the next mount is free.
@@ -203,8 +211,10 @@ function loadPeaks(videoUrl: string, durationSec?: number): Promise<Float32Array
 		})
 		.finally(() => {
 			peaksInFlight.delete(requestKey);
+			performanceBaseline.record("audioPeaks.inFlight", peaksInFlight.size);
 		});
 	peaksInFlight.set(requestKey, promise);
+	performanceBaseline.record("audioPeaks.inFlight", peaksInFlight.size);
 	return promise;
 }
 
