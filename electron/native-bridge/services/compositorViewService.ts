@@ -577,6 +577,16 @@ export class CompositorViewService {
 		);
 	}
 
+	/** Request cooperative cancellation of any active native MP4 or GIF export. */
+	cancelExport(): boolean {
+		const addon = this.ensureAddon();
+		if (!addon?.cancelExport) {
+			return false;
+		}
+		addon.cancelExport();
+		return true;
+	}
+
 	/** Stream-copy `inputPath` to `outputPath` through libavformat's matroska muxer.
 	 *  No re-encode: the packets are copied verbatim and only the container is rebuilt,
 	 *  which is what gives the output a real `Duration`, `Cues` and `SeekHead`.

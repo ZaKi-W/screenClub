@@ -208,7 +208,9 @@
 		"failedToWriteFile": "Falha ao gravar o arquivo",
 		"qualityUpscaleWarning": "Upscaling",
 		"exportedVideoOf": "de vídeo exportado em",
-		"nothingToExport": "Nada para exportar — a linha do tempo está vazia."
+		"nothingToExport": "Nada para exportar — a linha do tempo está vazia.",
+		"cancelling": "Cancelando…",
+		"exportCancelled": "Exportação cancelada"
 	},
 	"inspector": {
 		"resetFocusPoint": "Redefinir ponto de foco",

@@ -934,6 +934,7 @@ impl Compositor {
         radius: f32,
         y: &metal::Texture,
         uv: &metal::Texture,
+        rgba_override: Option<&metal::Texture>,
     ) {
         let (rw, rh) = (self.render_w as f32, self.render_h as f32);
         let corners = quad.corners;
@@ -952,6 +953,9 @@ impl Compositor {
         let [tr0, tr1] = local(corners[1]);
         let [br0, br1] = local(corners[2]);
         let [bl0, bl1] = local(corners[3]);
+        if let Some(tex) = rgba_override {
+            enc.set_fragment_texture(2, Some(tex));
+        }
         self.draw_video(
             enc,
             &LayerCB {
@@ -961,13 +965,14 @@ impl Compositor {
                     bbox_w / rw,
                     bbox_h / rh,
                 ],
-                src: cut,
+                src: if rgba_override.is_some() { [0.0, 0.0, 1.0, 1.0] } else { cut },
                 quad_px: [bbox_w, bbox_h],
                 radius_px: radius * quad.scale,
                 mode: 8.0,
                 fx: [tl0, tl1, tr0, tr1],
                 src_prev: [br0, br1, bl0, bl1],
                 dst_prev: [plane_px[0], plane_px[1], 0.0, 0.0],
+                mb: [1.0, 0.0, if rgba_override.is_some() { 1.0 } else { 0.0 }, 0.0],
                 ..Default::default()
             },
             y,
@@ -981,9 +986,13 @@ impl Compositor {
     unsafe fn draw_annotations(
         &self,
         cmd: &metal::CommandBufferRef,
+        target_rt: &metal::Texture,
         scene: Option<&Scene>,
         t: f32,
+        screen_ann: [f32; 4],
         screen_dst: [f32; 4],
+        screen_cut: [f32; 4],
+        follow_zoom_filter: Option<bool>,
     ) -> Result<()> {
         let Some(scene) = scene else { return Ok(()) };
         if scene.annotations.is_empty() {
@@ -991,15 +1000,20 @@ impl Compositor {
         }
         let (rw, rh) = (self.render_w as f32, self.render_h as f32);
         let visible = |a: &crate::scene::SceneAnnotation| {
-            t >= a.start_sec as f32 && t < a.end_sec as f32
+            t >= a.start_sec as f32
+                && t < a.end_sec as f32
+                && follow_zoom_filter.map(|f| a.follow_zoom == f).unwrap_or(true)
         };
+        if !scene.annotations.iter().any(&visible) {
+            return Ok(());
+        }
         // UNE seule recopie pour toutes les annotations flou de la frame : leur lecture doit
         // voir l'image composée SANS les flous eux-mêmes, sinon deux zones qui se recouvrent
         // s'échantillonneraient l'une l'autre selon l'ordre de dessin.
         if scene.annotations.iter().any(|a| a.kind == "blur" && visible(a)) {
             let blit = cmd.new_blit_command_encoder();
             blit.copy_from_texture(
-                &self.rt, 0, 0,
+                target_rt, 0, 0,
                 metal::MTLOrigin { x: 0, y: 0, z: 0 },
                 metal::MTLSize { width: rw as u64, height: rh as u64, depth: 1 },
                 &self.ann_copy, 0, 0,
@@ -1010,19 +1024,37 @@ impl Compositor {
             blit.end_encoding();
         }
 
-        let enc = self.begin_pass(cmd, &self.rt, None, &self.pipeline_main)?;
+        let enc = self.begin_pass(cmd, target_rt, None, &self.pipeline_main)?;
         // La liste arrive déjà triée par zIndex côté app : l'ordre d'itération EST l'ordre
         // de peinture.
         for a in &scene.annotations {
             if !visible(a) {
                 continue;
             }
-            let dst = [
-                screen_dst[0] + a.x * screen_dst[2],
-                screen_dst[1] + a.y * screen_dst[3],
-                a.w * screen_dst[2],
-                a.h * screen_dst[3],
-            ];
+            let dst = if a.follow_zoom {
+                let cut_w = (screen_cut[2] - screen_cut[0]).max(1e-6);
+                let cut_h = (screen_cut[3] - screen_cut[1]).max(1e-6);
+                let vx0 = ((a.x - screen_cut[0]) / cut_w).clamp(0.0, 1.0);
+                let vy0 = ((a.y - screen_cut[1]) / cut_h).clamp(0.0, 1.0);
+                let vx1 = ((a.x + a.w - screen_cut[0]) / cut_w).clamp(0.0, 1.0);
+                let vy1 = ((a.y + a.h - screen_cut[1]) / cut_h).clamp(0.0, 1.0);
+                if vx1 <= vx0 || vy1 <= vy0 {
+                    continue;
+                }
+                [
+                    screen_dst[0] + vx0 * screen_dst[2],
+                    screen_dst[1] + vy0 * screen_dst[3],
+                    (vx1 - vx0) * screen_dst[2],
+                    (vy1 - vy0) * screen_dst[3],
+                ]
+            } else {
+                [
+                    screen_ann[0] + a.x * screen_ann[2],
+                    screen_ann[1] + a.y * screen_ann[3],
+                    a.w * screen_ann[2],
+                    a.h * screen_ann[3],
+                ]
+            };
             let quad_px = [dst[2] * rw, dst[3] * rh];
             if quad_px[0] <= 0.0 || quad_px[1] <= 0.0 {
                 continue;
@@ -1059,21 +1091,33 @@ impl Compositor {
                     // Le repli passe par le rectangle, pas l'ovale : un ovale inscrit
                     // retirerait les coins, donc une partie de ce qui est couvert.
                     let is_oval = if blur.shape == "oval" && !freehand { 1.0 } else { 0.0 };
-                    // La teinte n'a de sens qu'en mosaïque : un flou teinté ne ressemble plus
-                    // à un flou.
-                    let tinted = if is_blur > 0.5 { 0.0 } else { 1.0 };
+                    // Optional tint mix factor: preserves legacy 0.5 mosaic tint when omitted,
+                    // while allowing modern mosaic overlays to render pure pixelation (0.0)
+                    // or subtle frosted blur (0.06).
+                    let tint_alpha = blur
+                        .tint_alpha
+                        .unwrap_or(if is_blur > 0.5 { 0.0 } else { 0.5 })
+                        .clamp(0.0, 1.0);
                     let tint = if blur.color == "black" {
                         [0.0, 0.0, 0.0, 1.0]
                     } else {
                         [1.0, 1.0, 1.0, 1.0]
                     };
+                    let screen_min_px = (screen_dst[2] * rw).min(screen_dst[3] * rh);
+                    let radius_px = if is_oval > 0.5 {
+                        0.0
+                    } else {
+                        (blur.border_radius_frac.max(0.0) * screen_min_px)
+                            .min(quad_px[0].min(quad_px[1]) * 0.5)
+                    };
                     enc.set_fragment_texture(2, Some(&self.ann_copy));
                     self.draw_solid(enc, &LayerCB {
                         dst,
                         quad_px,
+                        radius_px,
                         mode: 10.0,
                         color: tint,
-                        fx: [is_blur, amount.max(1.0), is_oval, tinted],
+                        fx: [is_blur, amount.max(1.0), is_oval, tint_alpha],
                         ..Default::default()
                     });
                 }
@@ -1513,30 +1557,104 @@ impl Compositor {
             }
         }
         let [su0, sv0, su1, sv1] = g.cut;
+        let has_tilted_follow_zoom_annotations = tilt.is_some()
+            && scene_ref.as_ref().is_some_and(|s| {
+                s.annotations.iter().any(|a| {
+                    a.follow_zoom
+                        && g.source_t >= a.start_sec as f32
+                        && g.source_t < a.end_sec as f32
+                })
+            });
         match tilt.as_ref() {
-            None => self.draw_video(
-                enc,
-                &LayerCB {
-                    dst: g.s_dst,
-                    src: [su0, sv0, su1, sv1],
-                    quad_px: s_px,
-                    radius_px: g.s_radius,
-                    mode: 0.0,
-                    color: [0.0, 0.0, 0.0, 1.0],
-                    src_prev: [su0, sv0, su1, sv1],
-                    dst_prev: g.s_dst_prev,
-                    mb: [g.mb_taps, 1.0, 1.0, 0.0],
-                    ..Default::default()
-                },
-                &sy,
-                &suv,
-            ),
-            Some(quad) => self.draw_tilted_screen(
-                enc, quad, s_px, quad_center_px, g.cut, g.s_radius, &sy, &suv,
-            ),
+            None => {
+                self.draw_video(
+                    enc,
+                    &LayerCB {
+                        dst: g.s_dst,
+                        src: [su0, sv0, su1, sv1],
+                        quad_px: s_px,
+                        radius_px: g.s_radius,
+                        mode: 0.0,
+                        color: [0.0, 0.0, 0.0, 1.0],
+                        src_prev: [su0, sv0, su1, sv1],
+                        dst_prev: g.s_dst_prev,
+                        mb: [g.mb_taps, 1.0, 1.0, 0.0],
+                        ..Default::default()
+                    },
+                    &sy,
+                    &suv,
+                );
+                enc.end_encoding();
+            }
+            Some(quad) if has_tilted_follow_zoom_annotations => {
+                // Bake the flat zoomed screen + followZoom mosaics into `self.accum`,
+                // then warp that composite texture in 3D so mosaics tilt identically
+                // with the underlying screen content.
+                enc.end_encoding();
+                let pre = self.begin_pass(
+                    cmd_buf,
+                    &self.accum,
+                    Some(metal::MTLClearColor::new(0.0, 0.0, 0.0, 0.0)),
+                    &self.pipeline_main,
+                )?;
+                self.draw_video(
+                    pre,
+                    &LayerCB {
+                        dst: [0.0, 0.0, 1.0, 1.0],
+                        src: [su0, sv0, su1, sv1],
+                        quad_px: [rw, rh],
+                        radius_px: 0.0,
+                        mode: 0.0,
+                        color: [0.0, 0.0, 0.0, 1.0],
+                        src_prev: [su0, sv0, su1, sv1],
+                        dst_prev: [0.0, 0.0, 1.0, 1.0],
+                        mb: [1.0, 1.0, 1.0, 0.0],
+                        ..Default::default()
+                    },
+                    &sy,
+                    &suv,
+                );
+                pre.end_encoding();
+                self.draw_annotations(
+                    cmd_buf,
+                    &self.accum,
+                    scene_ref.as_ref(),
+                    g.source_t,
+                    [0.0, 0.0, 1.0, 1.0],
+                    [0.0, 0.0, 1.0, 1.0],
+                    g.cut,
+                    Some(true),
+                )?;
+                let tilted_enc =
+                    self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_main)?;
+                self.draw_tilted_screen(
+                    tilted_enc,
+                    quad,
+                    s_px,
+                    quad_center_px,
+                    g.cut,
+                    g.s_radius,
+                    &sy,
+                    &suv,
+                    Some(&self.accum),
+                );
+                tilted_enc.end_encoding();
+            }
+            Some(quad) => {
+                self.draw_tilted_screen(
+                    enc,
+                    quad,
+                    s_px,
+                    quad_center_px,
+                    g.cut,
+                    g.s_radius,
+                    &sy,
+                    &suv,
+                    None,
+                );
+                enc.end_encoding();
+            }
         }
-
-        enc.end_encoding();
 
         // --- curseur --- (parité `compositor_windows.rs`, section « curseur custom »)
         if let Some(track) = cursor_ref.as_ref() {
@@ -1646,7 +1764,16 @@ impl Compositor {
         // --- annotations : calque le plus haut, ancré sur le rect ÉCRAN SANS ZOOM ---
         // `s_ann`, pas `s_dst` : le zoom vit dans la boîte depuis l'issue #179, donc `s_dst`
         // grandit avec lui et emmenait annotations et sous-titres dans le mouvement.
-        self.draw_annotations(cmd_buf, scene_ref.as_ref(), g.source_t, g.s_ann)?;
+        self.draw_annotations(
+            cmd_buf,
+            &self.rt,
+            scene_ref.as_ref(),
+            g.source_t,
+            g.s_ann,
+            g.s_dst,
+            g.cut,
+            if has_tilted_follow_zoom_annotations { Some(false) } else { None },
+        )?;
 
         // Ni miroir RGBA ni attente ici : le miroir ne sert qu'à `readback_direct` (la
         // preview), et l'export ne lit jamais le RGBA — le blit pleine résolution était payé

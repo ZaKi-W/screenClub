@@ -446,7 +446,7 @@ impl Task for ExportMultiTask {
         comp.set_scene(scene);
 
         let mut progress = throttled_progress(self.on_progress.take());
-        let s = pipeline::run_composited_multi(
+        let res = pipeline::run_composited_multi(
             &self.clips,
             &self.out_path,
             &gpu,
@@ -454,9 +454,17 @@ impl Task for ExportMultiTask {
             &cfg,
             &export_params,
             &mut progress,
-        )
-        .map_err(|e| Error::from_reason(format!("{e:#}")))?;
-        Ok((s.frames as u32, s.wall_s, s.fps, s.video_duration_s))
+        );
+        match res {
+            Ok(s) => Ok((s.frames as u32, s.wall_s, s.fps, s.video_duration_s)),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if msg.contains(openscreen_compositor::EXPORT_CANCELLED_ERR) {
+                    let _ = std::fs::remove_file(&self.out_path);
+                }
+                Err(Error::from_reason(msg))
+            }
+        }
     }
 
     fn resolve(&mut self, _env: Env, out: Self::Output) -> Result<Self::JsValue> {
@@ -477,6 +485,7 @@ pub fn export_multi(
     params: Option<ExportParamsInput>,
     on_progress: Option<JsFunction>,
 ) -> Result<AsyncTask<ExportMultiTask>> {
+    openscreen_compositor::reset_export_cancel();
     let clips = clips
         .into_iter()
         .map(|c| pipeline::ClipSource {
@@ -591,7 +600,7 @@ impl Task for ExportGifTask {
         comp.set_scene(scene);
 
         let mut progress = throttled_progress(self.on_progress.take());
-        openscreen_compositor::gif_export::export_gif(
+        let res = openscreen_compositor::gif_export::export_gif(
             &self.clips,
             &self.out_path,
             &gpu,
@@ -599,8 +608,17 @@ impl Task for ExportGifTask {
             &cfg,
             &self.params,
             &mut progress,
-        )
-        .map_err(|e| Error::from_reason(format!("{e:#}")))
+        );
+        match res {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if msg.contains(openscreen_compositor::EXPORT_CANCELLED_ERR) {
+                    let _ = std::fs::remove_file(&self.out_path);
+                }
+                Err(Error::from_reason(msg))
+            }
+        }
     }
 
     fn resolve(&mut self, _env: Env, out: Self::Output) -> Result<Self::JsValue> {
@@ -631,6 +649,7 @@ pub fn export_gif(
     params: Option<GifParamsInput>,
     on_progress: Option<JsFunction>,
 ) -> Result<AsyncTask<ExportGifTask>> {
+    openscreen_compositor::reset_export_cancel();
     // Deliberately the same argument shape as `export_multi`: the caller builds
     // one clip list and one scene, and picks the container. Cursor comes from
     // the scene like every other effect — there is no GIF-specific input left.
@@ -661,6 +680,12 @@ pub fn export_gif(
         params: gif_params,
         on_progress: make_progress_tsfn(on_progress)?,
     }))
+}
+
+/// Request cooperative cancellation of any active native MP4 or GIF export.
+#[napi]
+pub fn cancel_export() {
+    openscreen_compositor::cancel_export();
 }
 
 /// Bilan d'un remux, tel que le voit la glue TS.

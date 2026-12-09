@@ -33,6 +33,8 @@ import {
 	type ScreenAnimationStyle,
 } from "@/lib/ai-edition/store/editorSettings";
 import { resolveClipSourceEndSec } from "@/lib/ai-edition/timeline/clipDuration";
+import { type MosaicRegion, normalizeMosaicConfig } from "@/lib/ai-edition/timeline/mosaic";
+import { normalizeTilt3DConfig, type Tilt3DRegion } from "@/lib/ai-edition/timeline/tilt3d";
 import { projectRegionsToSource } from "@/lib/ai-edition/timeline/timelineMap";
 import {
 	computeCompositeLayout,
@@ -79,6 +81,19 @@ export interface SceneCameraFullscreenRegion {
 	clipIndex?: number;
 }
 
+export interface SceneTilt3DRegion {
+	startSec: number;
+	endSec: number;
+	rotationX: number;
+	rotationY: number;
+	rotationZ: number;
+	scale: number;
+	translateX: number;
+	translateY: number;
+	/** See `SceneZoomRegion.clipIndex`. */
+	clipIndex?: number;
+}
+
 /** A speed region projected onto each clip's source time. The native compositor matches
  *  these against each decoded frame's SOURCE time, the same way zoom regions do — that's
  *  why the spans live in seconds and the underlying projection is `projectRegionsToSourceTime`.
@@ -120,6 +135,8 @@ export interface SceneAnnotation {
 	h: number;
 	/** Paint order among annotations; the compositor draws ascending. */
 	zIndex: number;
+	/** When true, anchor inside the zoomed screen frame so redaction stays locked onto content. */
+	followZoom?: boolean;
 	/** Present for `kind: "text"`. Colours are CSS strings, parsed native-side like the
 	 *  background colour is (`parse_hex`); `"transparent"` means no fill. */
 	text?: {
@@ -162,6 +179,8 @@ export interface SceneAnnotation {
 		color: "white" | "black";
 		intensity: number;
 		blockSize: number;
+		borderRadiusFrac?: number;
+		tintAlpha?: number;
 		freehandPoints?: Array<{ x: number; y: number }>;
 	};
 }
@@ -363,6 +382,7 @@ export interface SceneDescription {
 	 * `document.timeline.speedRanges` and keep the same projection call.
 	 */
 	speedRegions: SceneSpeedRegion[];
+	tilt3dRegions: SceneTilt3DRegion[];
 	cursor: SceneCursor;
 	/**
 	 * Per-clip screen crop (fractions of the frame), or null for the identity
@@ -534,6 +554,22 @@ export function buildSceneDescription(
 		visibleClips,
 		document.timeline.clips,
 		() => createId("speed"),
+	);
+	const projectedMosaicRegions = projectRegionsToSource(
+		((document.legacyEditor as Record<string, unknown> | null)?.mosaicRegions as
+			| MosaicRegion[]
+			| undefined) ?? [],
+		visibleClips,
+		document.timeline.clips,
+		() => createId("mosaic"),
+	);
+	const projectedTilt3DRegions = projectRegionsToSource(
+		((document.legacyEditor as Record<string, unknown> | null)?.tilt3DRegions as
+			| Tilt3DRegion[]
+			| undefined) ?? [],
+		visibleClips,
+		document.timeline.clips,
+		() => createId("tilt3d"),
 	);
 
 	// Webcam rect, single source of truth between preview & native :
@@ -738,8 +774,62 @@ export function buildSceneDescription(
 			rotation: region.rotationPreset ?? null,
 			clipIndex: region.clipIndex,
 		})),
-		annotations: projectedAnnotations
-			.map((region) => {
+		annotations: [
+			...projectedMosaicRegions.map((region, index): SceneAnnotation => {
+				const cfg = normalizeMosaicConfig(region);
+				// Scale preview pixel intensity to the actual output resolution (~960px preview width
+				// baseline); mipmap blur (`log2(r)`) also needs a ~2x factor to match CSS Gaussian blur.
+				const resScale = Math.max(1, outputDims.width / 960);
+				const scaledBlock = Math.round(cfg.intensity * resScale);
+				const scaledBlur = Math.round(cfg.intensity * resScale * 2);
+				const base = {
+					id: region.id,
+					startSec: region.startMs / 1000,
+					endSec: region.endMs / 1000,
+					clipIndex: region.clipIndex,
+					x: cfg.x / 100,
+					y: cfg.y / 100,
+					w: cfg.width / 100,
+					h: cfg.height / 100,
+					// Paint mosaics underneath text annotations and captions so they redact
+					// the screen content without blurring subtitles placed above them.
+					// Must stay an integer (`i32` on the Rust side).
+					zIndex: -100 + index,
+					followZoom: cfg.followZoom,
+				};
+				if (cfg.style === "solid") {
+					return {
+						...base,
+						kind: "text",
+						text: {
+							content: " ",
+							color: "transparent",
+							backgroundColor: cfg.color,
+							fontSizeRel: 0.02,
+							fontFamily: "sans-serif",
+							fontWeight: "normal",
+							fontStyle: "normal",
+							textDecoration: "none",
+							textAlign: "center",
+							animation: null,
+						},
+					};
+				}
+				return {
+					...base,
+					kind: "blur",
+					blur: {
+						style: cfg.style === "blur" ? "blur" : "mosaic",
+						shape: cfg.shape === "ellipse" ? "oval" : "rectangle",
+						color: cfg.style === "blur" ? "white" : "black",
+						intensity: scaledBlur,
+						blockSize: scaledBlock,
+						borderRadiusFrac: cfg.shape === "rounded" ? cfg.borderRadius / 720 : 0,
+						tintAlpha: cfg.style === "blur" ? 0.06 : 0,
+					},
+				};
+			}),
+			...projectedAnnotations.map((region): SceneAnnotation => {
 				const style = region.style;
 				const base = {
 					id: region.id,
@@ -814,7 +904,8 @@ export function buildSceneDescription(
 							: {}),
 					},
 				};
-			})
+			}),
+		]
 			// Ascending zIndex so the compositor paints in order without sorting per frame.
 			.sort((a, b) => a.zIndex - b.zIndex),
 		cameraFullscreenRegions: projectedCameraFullscreenRegions.map((region) => ({
@@ -828,6 +919,20 @@ export function buildSceneDescription(
 			speed: region.speed,
 			clipIndex: region.clipIndex,
 		})),
+		tilt3dRegions: projectedTilt3DRegions.map((region) => {
+			const cfg = normalizeTilt3DConfig(region);
+			return {
+				startSec: region.startMs / 1000,
+				endSec: region.endMs / 1000,
+				rotationX: cfg.rotationX,
+				rotationY: cfg.rotationY,
+				rotationZ: cfg.rotationZ,
+				scale: cfg.scale ?? 1,
+				translateX: cfg.translateX ?? 0,
+				translateY: cfg.translateY ?? 0,
+				clipIndex: region.clipIndex,
+			};
+		}),
 		cropByClip,
 		output: { ...pickOutputDims(document, settings.aspectRatio), fps: null },
 	};

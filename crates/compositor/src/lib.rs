@@ -109,3 +109,21 @@ pub use text_macos as text;
 // helpers `run_standalone`/`host_proc`/`wide`/`client_size` (harnais Win32 du POC)
 // sont cfg-gatées à l'intérieur du fichier.
 pub mod live;
+
+/// Sentinel message embedded in errors when an in-flight export is cancelled by the user.
+pub const EXPORT_CANCELLED_ERR: &str = "EXPORT_CANCELLED";
+
+static EXPORT_CANCELLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn reset_export_cancel() {
+    EXPORT_CANCELLED.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn cancel_export() {
+    EXPORT_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_export_cancelled() -> bool {
+    EXPORT_CANCELLED.load(std::sync::atomic::Ordering::Relaxed)
+}

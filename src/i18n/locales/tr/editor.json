@@ -208,7 +208,9 @@
 		"failedToWriteFile": "Dosya yazılamadı",
 		"qualityUpscaleWarning": "Upscale",
 		"exportedVideoOf": "video şu sürede dışa aktarıldı:",
-		"nothingToExport": "Dışa aktarılacak bir şey yok — zaman çizelgesi boş."
+		"nothingToExport": "Dışa aktarılacak bir şey yok — zaman çizelgesi boş.",
+		"cancelling": "İptal ediliyor…",
+		"exportCancelled": "Dışa aktarma iptal edildi"
 	},
 	"inspector": {
 		"resetFocusPoint": "Odak noktasını sıfırla",

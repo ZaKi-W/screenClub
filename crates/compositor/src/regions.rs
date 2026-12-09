@@ -7,7 +7,8 @@
 
 use crate::cursor::CursorTrack;
 use crate::scene::{
-    SceneCameraFullscreenRegion, SceneSpeedRegion, SceneZoomRegion, ScreenAnimationStyle,
+    SceneCameraFullscreenRegion, SceneSpeedRegion, SceneTilt3DRegion, SceneZoomRegion,
+    ScreenAnimationStyle,
 };
 
 /// Quantification commune vidéo/audio : le web retranche exactement 1 ms avant `ceil`.
@@ -486,6 +487,65 @@ pub fn camera_fullscreen_progress_at(regions: &[SceneCameraFullscreenRegion], t:
         }
     }
     strongest
+}
+
+/// Evaluated state of independent 3D tilt regions at time `t`.
+#[derive(Debug, Clone, Copy)]
+pub struct Tilt3DState {
+    pub rotation: [f32; 3],
+    pub scale: f32,
+    pub translate: [f32; 2],
+}
+
+impl Default for Tilt3DState {
+    fn default() -> Self {
+        Self { rotation: [0.0; 3], scale: 1.0, translate: [0.0; 2] }
+    }
+}
+
+/// Evaluate independent 3D tilt regions at `t`, mirroring `evaluateTilt3DAt` (TS).
+pub fn tilt3d_state_at(
+    regions: &[SceneTilt3DRegion],
+    t: f32,
+    style: ScreenAnimationStyle,
+) -> Tilt3DState {
+    if regions.is_empty() {
+        return Tilt3DState::default();
+    }
+    let ramp = style.zoom_transition_window_sec().max(1e-3);
+    let mut best_strength = 0.0f32;
+    let mut best_region: Option<&SceneTilt3DRegion> = None;
+
+    for region in regions {
+        let start = region.start_sec as f32;
+        let end = region.end_sec as f32;
+        let lead_out_end = end + ramp;
+        if t <= start || t >= lead_out_end {
+            continue;
+        }
+        let strength = if t <= end {
+            screen_animation_progress(clamp01((t - start) / ramp), style)
+        } else {
+            let strength_at_end = screen_animation_progress(clamp01((end - start) / ramp), style);
+            let out_progress = clamp01((t - end) / ramp);
+            strength_at_end * (1.0 - screen_animation_progress(out_progress, style))
+        };
+        if strength > best_strength {
+            best_strength = strength;
+            best_region = Some(region);
+        }
+    }
+
+    let Some(region) = best_region else {
+        return Tilt3DState::default();
+    };
+    let s = best_strength;
+    let target_scale = if region.scale.is_finite() { region.scale.clamp(1.0, 2.5) } else { 1.0 };
+    Tilt3DState {
+        rotation: [region.rotation_x * s, region.rotation_y * s, region.rotation_z * s],
+        scale: 1.0 + (target_scale - 1.0) * s,
+        translate: [region.translate_x * s, region.translate_y * s],
+    }
 }
 
 // ============ Rotation 3D (tilt perspective, présets iso/left/right) ================

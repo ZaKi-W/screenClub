@@ -314,7 +314,12 @@ fragment float4 ps_main(VSOut i [[stage_in]],
         float tilt_a = 1.0 - smoothstep(0.0, 1.5, d);
         // L'alpha est cette couverture, pas `color.a` : les draws du mode 8 laissent `color`
         // à zéro, donc le port rendait de toute façon un plan totalement transparent.
-        return float4(sample_yuv(uv, texY, texUV) * tilt_a, tilt_a);
+        // When `mb.z > 0.5`, sample the pre-composited RGBA texture (`texImg`, e.g. screen
+        // with zoom-bound mosaics baked in) instead of raw NV12 so mosaics warp in 3D too.
+        float3 rgb = (layer.mb.z > 0.5)
+            ? texImg.sample(samp, uv).rgb
+            : sample_yuv(uv, texY, texUV);
+        return float4(rgb * tilt_a, tilt_a);
     }
 
     // mode 7 : sprite curseur thème (PNG alpha droite). Prémultiplie ici, comme partout
@@ -421,6 +426,12 @@ fragment float4 ps_main(VSOut i [[stage_in]],
             float aa = 2.0 / max(min(layer.quad_px.x, layer.quad_px.y), 1.0);
             cov = 1.0 - smoothstep(1.0 - aa, 1.0, r);
         }
+        else if (layer.radius_px > 0.0)
+        {
+            float2 p = i.local - layer.quad_px * 0.5;
+            float d = sd_round_rect(p, layer.quad_px * 0.5, layer.radius_px);
+            cov = clamp(0.5 - d, 0.0, 1.0);
+        }
         if (cov <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
 
         float3 rgb;
@@ -446,9 +457,10 @@ fragment float4 ps_main(VSOut i [[stage_in]],
             rgb = texImg.sample(samp, q, level(0.0)).rgb;
         }
 
-        if (layer.fx.w > 0.5)
+        float tint_mix = clamp(layer.fx.w, 0.0, 1.0);
+        if (tint_mix > 0.001)
         {
-            rgb = mix(rgb, layer.color.rgb, 0.5);
+            rgb = mix(rgb, layer.color.rgb, tint_mix);
         }
         float a = cov * layer.color.a;
         return float4(rgb * a, a);

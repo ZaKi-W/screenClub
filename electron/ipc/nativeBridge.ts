@@ -443,6 +443,10 @@ export function registerNativeBridgeHandlers(context: NativeBridgeContext) {
 							}
 							return createSuccessResponse(requestId, stats);
 						}
+						case "cancelExport": {
+							const cancelled = compositorViewService.cancelExport();
+							return createSuccessResponse(requestId, { cancelled });
+						}
 						default:
 							return createErrorResponse(
 								requestId,

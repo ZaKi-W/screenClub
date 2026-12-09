@@ -208,7 +208,9 @@
 		"failedToWriteFile": "寫入檔案失敗",
 		"qualityUpscaleWarning": "放大",
 		"exportedVideoOf": "的影片已匯出，耗時",
-		"nothingToExport": "沒有可匯出的內容 — 時間軸為空。"
+		"nothingToExport": "沒有可匯出的內容 — 時間軸為空。",
+		"cancelling": "正在取消…",
+		"exportCancelled": "已取消匯出"
 	},
 	"inspector": {
 		"resetFocusPoint": "重設焦點",

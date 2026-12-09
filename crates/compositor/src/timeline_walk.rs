@@ -282,6 +282,11 @@ pub(crate) unsafe fn walk_composited_timeline(
                 if !advance_decoder_to(wdec, target_source_time, clip.webcam_offset_sec)? {
                     break 'clip_frames;
                 }
+                if crate::is_export_cancelled() {
+                    comp.set_cursor_time(None);
+                    anyhow::bail!(crate::EXPORT_CANCELLED_ERR);
+                }
+
                 let sf = sdec.cur_frame();
                 let wf = wdec.cur_frame();
                 if sf.is_null() || wf.is_null() {
