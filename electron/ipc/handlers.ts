@@ -56,6 +56,7 @@ import { relinkProjectMedia } from "../media/projectMediaRelinker";
 import { createCursorRecordingSession } from "../native-bridge/cursor/recording/factory";
 import { requestMacCursorAccessibilityAccess } from "../native-bridge/cursor/recording/macNativeCursorRecordingSession";
 import type { CursorRecordingSession } from "../native-bridge/cursor/recording/session";
+import { TelemetryRecordingSession } from "../native-bridge/cursor/recording/telemetryRecordingSession";
 import {
 	terminateNativeWindowsCapture,
 	waitForNativeWindowsCaptureStop,
@@ -889,28 +890,53 @@ async function resolveDirectShowWebcamClsid(deviceName?: string) {
 	return best.clsid;
 }
 
-async function startCursorRecording(recordingId?: number) {
+async function startCursorRecording(recordingId?: number, telemetryOnly = false) {
 	if (cursorRecordingSession) {
 		pendingCursorRecordingData = await cursorRecordingSession.stop();
 		cursorRecordingSession = null;
 	}
 
 	pendingCursorRecordingData = null;
-	cursorRecordingSession = createCursorRecordingSession({
+	const startTimeMs =
+		typeof recordingId === "number" && Number.isFinite(recordingId) ? recordingId : undefined;
+	const commonOptions = {
 		getDisplayBounds: getSelectedSourceBounds,
 		maxSamples: MAX_CURSOR_SAMPLES,
-		platform: process.platform,
 		sampleIntervalMs: CURSOR_SAMPLE_INTERVAL_MS,
+		startTimeMs,
+	};
+
+	if (telemetryOnly) {
+		cursorRecordingSession = new TelemetryRecordingSession(commonOptions);
+		try {
+			await cursorRecordingSession.start();
+		} catch (error) {
+			console.error("Failed to start telemetry cursor recording session:", error);
+			cursorRecordingSession = null;
+		}
+		return;
+	}
+
+	cursorRecordingSession = createCursorRecordingSession({
+		...commonOptions,
+		platform: process.platform,
 		sourceId: getSelectedSourceId(),
-		startTimeMs:
-			typeof recordingId === "number" && Number.isFinite(recordingId) ? recordingId : undefined,
 	});
 
 	try {
 		await cursorRecordingSession.start();
 	} catch (error) {
-		console.error("Failed to start cursor recording session:", error);
-		cursorRecordingSession = null;
+		console.warn(
+			"Native cursor recording session failed to start; falling back to Electron telemetry sampler:",
+			error,
+		);
+		cursorRecordingSession = new TelemetryRecordingSession(commonOptions);
+		try {
+			await cursorRecordingSession.start();
+		} catch (fallbackError) {
+			console.error("Fallback telemetry cursor recording session also failed:", fallbackError);
+			cursorRecordingSession = null;
+		}
 	}
 }
 
@@ -2022,16 +2048,13 @@ export function registerIpcHandlers(
 				nativeWindowsIsPaused = false;
 
 				const cursorStartTimeMs = Date.now();
-				if (cursorCaptureMode === "editable-overlay") {
-					nativeWindowsCursorRecordingStartMs = cursorStartTimeMs;
-					await startCursorRecording(cursorStartTimeMs);
-					console.info("[native-wgc] cursor sampler ready", {
-						cursorStartTimeMs,
-						warmupMs: Date.now() - cursorStartTimeMs,
-					});
-				} else {
-					pendingCursorRecordingData = null;
-				}
+				nativeWindowsCursorRecordingStartMs = cursorStartTimeMs;
+				await startCursorRecording(cursorStartTimeMs, cursorCaptureMode !== "editable-overlay");
+				console.info("[native-wgc] cursor sampler ready", {
+					cursorStartTimeMs,
+					cursorCaptureMode,
+					warmupMs: Date.now() - cursorStartTimeMs,
+				});
 
 				const proc = spawn(helperPath, [JSON.stringify(config)], {
 					cwd: RECORDINGS_DIR,
@@ -2420,17 +2443,10 @@ export function registerIpcHandlers(
 				throw new Error("Native Windows capture did not return an output path.");
 			}
 
-			if (cursorCaptureMode === "editable-overlay") {
-				await stopCursorRecording();
-			} else {
-				pendingCursorRecordingData = null;
-			}
-
-			if (cursorCaptureMode === "editable-overlay") {
-				compactPendingCursorTelemetryPauseRanges(nativeWindowsPauseRanges);
-				shiftPendingCursorTelemetry(nativeWindowsCursorOffsetMs);
-				await writePendingCursorTelemetry(screenVideoPath);
-			}
+			await stopCursorRecording();
+			compactPendingCursorTelemetryPauseRanges(nativeWindowsPauseRanges);
+			shiftPendingCursorTelemetry(nativeWindowsCursorOffsetMs);
+			await writePendingCursorTelemetry(screenVideoPath);
 			let webcamVideoPath: string | undefined;
 			if (preferredWebcamPath) {
 				try {
@@ -2850,8 +2866,8 @@ export function registerIpcHandlers(
 		async (_, recording: boolean, recordingId?: number, cursorCaptureMode?: CursorCaptureMode) => {
 			const normalizedCursorCaptureMode =
 				normalizeCursorCaptureMode(cursorCaptureMode) ?? "editable-overlay";
-			if (recording && normalizedCursorCaptureMode === "editable-overlay") {
-				await startCursorRecording(recordingId);
+			if (recording) {
+				await startCursorRecording(recordingId, normalizedCursorCaptureMode !== "editable-overlay");
 			} else {
 				await stopCursorRecording();
 			}
