@@ -157,6 +157,38 @@ pub(crate) unsafe fn walk_composited_timeline(
     on_frame: &mut dyn FnMut(u64) -> Result<()>,
     on_clip_end: &mut dyn FnMut(usize, f64, u64, &[SpeedSegment]) -> Result<()>,
 ) -> Result<u64> {
+    walk_timeline_frames(
+        clips,
+        gpu,
+        comp,
+        out_fps,
+        scene,
+        screen_decs,
+        webcam_decs,
+        &mut |frame_idx, sf, wf| {
+            comp.compose_frame(sf, wf, frame_idx as f32, cfg)?;
+            on_frame(frame_idx)
+        },
+        on_clip_end,
+    )
+}
+
+/// Core timeline frame walker shared by MP4 export (which fuses compose + NV12 into a single
+/// async Metal command buffer on macOS) and GIF/Windows export (via `walk_composited_timeline`).
+///
+/// When a clip has no real webcam (`clip.webcam == clip.screen` or empty), we skip opening,
+/// seeking, and decoding a second copy of the screen video — cutting decode work in half.
+pub(crate) unsafe fn walk_timeline_frames(
+    clips: &[ClipSource],
+    gpu: &Gpu,
+    comp: &Compositor,
+    out_fps: i32,
+    scene: &Option<Scene>,
+    screen_decs: &mut HashMap<String, Decoder>,
+    webcam_decs: &mut HashMap<String, Decoder>,
+    on_frame: &mut dyn FnMut(u64, *const crate::ffi::AVFrame, *const crate::ffi::AVFrame) -> Result<()>,
+    on_clip_end: &mut dyn FnMut(usize, f64, u64, &[SpeedSegment]) -> Result<()>,
+) -> Result<u64> {
     let cursor_enabled = scene.as_ref().map(|s| s.cursor.show).unwrap_or(false);
     let cursor_smoothing = scene.as_ref().map(|s| s.cursor.smoothing).unwrap_or(0.0);
     let mut cursor_tracks: HashMap<String, CursorTrack> = HashMap::new();
@@ -165,25 +197,26 @@ pub(crate) unsafe fn walk_composited_timeline(
     let mut frames: u64 = 0;
 
     for (clip_index, clip) in clips.iter().enumerate() {
-        // Le preset de layout est GLOBAL (un seul panneau pour toute la timeline) mais la
-        // caméra est PAR CLIP : un projet mélange sans problème un enregistrement avec webcam
-        // et un import qui n'en a pas. Le preset ne doit donc s'appliquer qu'aux clips qui ont
-        // vraiment une caméra — sinon la boîte PiP est dessinée avec, derrière, le décodeur de
-        // repli, c'est-à-dire l'écran lui-même recopié dans son propre coin (issue #248).
-        // La preview vive fait exactement ça dans `live.rs` ; c'est ici l'équivalent export.
-        comp.set_has_webcam(webcam_is_real(&clip.webcam, &clip.screen));
+        let has_real_webcam = webcam_is_real(&clip.webcam, &clip.screen);
+        comp.set_has_webcam(has_real_webcam);
         if !screen_decs.contains_key(&clip.screen) {
             screen_decs.insert(clip.screen.clone(), Decoder::open(&clip.screen, gpu)?);
         }
-        if !webcam_decs.contains_key(&clip.webcam) {
+        if has_real_webcam && !webcam_decs.contains_key(&clip.webcam) {
             webcam_decs.insert(clip.webcam.clone(), Decoder::open(&clip.webcam, gpu)?);
         }
         let sdec = screen_decs.get_mut(&clip.screen).unwrap();
-        let wdec = webcam_decs.get_mut(&clip.webcam).unwrap();
+        let mut wdec = if has_real_webcam {
+            webcam_decs.get_mut(&clip.webcam)
+        } else {
+            None
+        };
 
         let screen_available_duration = sdec.available_duration_sec();
-        let webcam_available_duration = wdec.available_duration_sec();
-        if screen_available_duration.is_none() || webcam_available_duration.is_none() {
+        let webcam_available_duration = wdec.as_ref().and_then(|d| d.available_duration_sec());
+        if screen_available_duration.is_none()
+            || (has_real_webcam && webcam_available_duration.is_none())
+        {
             eprintln!(
                 "[pipeline] warning: clip #{}: durée de flux indéterminée (screen={}, webcam={}); la borne demandée {:.3}s ne peut pas être entièrement validée",
                 clip_index,
@@ -243,11 +276,13 @@ pub(crate) unsafe fn walk_composited_timeline(
         if sdec.seek_to(clip.source_start_sec)?.is_null() {
             continue; // clip vide / au-delà de la source
         }
-        if wdec
-            .seek_to((clip.source_start_sec - clip.webcam_offset_sec).max(0.0))?
-            .is_null()
-        {
-            continue;
+        if let Some(ref mut wd) = wdec {
+            if wd
+                .seek_to((clip.source_start_sec - clip.webcam_offset_sec).max(0.0))?
+                .is_null()
+            {
+                continue;
+            }
         }
 
         if cursor_enabled {
@@ -256,8 +291,6 @@ pub(crate) unsafe fn walk_composited_timeline(
                 if let Ok(raw) = CursorTrack::load(&path, 0.0, 24.0 * 3600.0) {
                     cursor_tracks.insert(clip.screen.clone(), raw.smoothed(cursor_smoothing));
                 }
-                // absente/illisible → pas d'entrée : ce clip s'exporte sans curseur (visible,
-                // pas masqué en un curseur fantôme d'un autre clip).
             }
             if cursor_active_path.as_deref() != Some(clip.screen.as_str()) {
                 if let Some(track) = cursor_tracks.get(&clip.screen) {
@@ -279,8 +312,10 @@ pub(crate) unsafe fn walk_composited_timeline(
                 if !advance_decoder_to(sdec, target_source_time, 0.0)? {
                     break 'clip_frames;
                 }
-                if !advance_decoder_to(wdec, target_source_time, clip.webcam_offset_sec)? {
-                    break 'clip_frames;
+                if let Some(ref mut wd) = wdec {
+                    if !advance_decoder_to(wd, target_source_time, clip.webcam_offset_sec)? {
+                        break 'clip_frames;
+                    }
                 }
                 if crate::is_export_cancelled() {
                     comp.set_cursor_time(None);
@@ -288,7 +323,14 @@ pub(crate) unsafe fn walk_composited_timeline(
                 }
 
                 let sf = sdec.cur_frame();
-                let wf = wdec.cur_frame();
+                // Sans vraie webcam, on passe `sf` (non nul) au lieu de `null` : le backend
+                // Windows (`compositor_windows::compose_frame`) déréférence `webcam` même quand
+                // `has_webcam == false`, tandis que le décodeur webcam n'est toujours ni ouvert
+                // ni avancé.
+                let wf = match wdec.as_ref() {
+                    Some(wd) => wd.cur_frame(),
+                    None => sf,
+                };
                 if sf.is_null() || wf.is_null() {
                     break 'clip_frames;
                 }
@@ -297,9 +339,8 @@ pub(crate) unsafe fn walk_composited_timeline(
                 if cursor_enabled && cursor_active_path.is_some() {
                     comp.set_cursor_time(Some(target_source_time as f32));
                 }
-                comp.compose_frame(sf, wf, frames as f32, cfg)?;
 
-                on_frame(frames)?;
+                on_frame(frames, sf, wf)?;
                 frames += 1;
             }
         }

@@ -280,6 +280,10 @@ pub struct Compositor {
     /// Textes rastérisés, indexés par ID, avec la `cache_key` du spec pour invalider.
     text_cache: RefCell<std::collections::HashMap<String, (metal::Texture, u64)>>,
     text_raster: Option<crate::text::TextRasterizer>,
+    /// Empreinte de la dernière frame rendue dans `self.rt` : quand la frame suivante a des
+    /// entrées bit-à-bit identiques (écran fixe en capture 60 fps), on réutilise `self.rt`
+    /// directement pour la passe NV12 sans re-dessiner toute la scène.
+    last_static_key: RefCell<Option<u64>>,
 }
 
 /// Descripteur de texture — les six cibles ne diffèrent que par format, taille et
@@ -561,6 +565,7 @@ impl Compositor {
             ann_img_cache: RefCell::new(std::collections::HashMap::new()),
             text_cache: RefCell::new(std::collections::HashMap::new()),
             text_raster: crate::text::TextRasterizer::new().ok(),
+            last_static_key: RefCell::new(None),
         })
     }
 
@@ -575,20 +580,24 @@ impl Compositor {
 
     pub fn set_live_params(&self, p: LiveParams) {
         *self.live_params.borrow_mut() = p;
+        *self.last_static_key.borrow_mut() = None;
     }
 
     /// Cf. `compositor_windows::set_has_webcam` — le seul champ de `LiveParams` qui dépend du
     /// clip courant, rebranché par `walk_composited_timeline` sans écraser le reste.
     pub fn set_has_webcam(&self, v: bool) {
         self.live_params.borrow_mut().has_webcam = v;
+        *self.last_static_key.borrow_mut() = None;
     }
 
     pub fn set_scene(&self, s: Option<Scene>) {
         *self.scene.borrow_mut() = s;
+        *self.last_static_key.borrow_mut() = None;
     }
 
     pub fn set_cursor(&self, track: crate::cursor::CursorTrack) {
         *self.cursor.borrow_mut() = Some(track);
+        *self.last_static_key.borrow_mut() = None;
     }
 
     pub fn set_cursor_time(&self, t: Option<f32>) {
@@ -601,6 +610,11 @@ impl Compositor {
 
     pub fn clear_cursor(&self) {
         *self.cursor.borrow_mut() = None;
+        *self.last_static_key.borrow_mut() = None;
+    }
+
+    pub fn invalidate_static_cache(&self) {
+        *self.last_static_key.borrow_mut() = None;
     }
 
     pub fn scene_snapshot(&self) -> Option<Scene> {
@@ -1291,6 +1305,27 @@ impl Compositor {
         Ok(enc)
     }
 
+    /// Comme `begin_pass`, mais avec `MTLLoadAction::DontCare` pour les passes fullscreen qui
+    /// réécrivent 100 % des pixels de la cible (ex. `ps_y` / `ps_uv`), évitant un clear inutile.
+    fn begin_pass_dont_care<'a>(
+        &self,
+        cmd: &'a metal::CommandBufferRef,
+        target: &metal::Texture,
+        pipeline: &metal::RenderPipelineState,
+    ) -> Result<&'a metal::RenderCommandEncoderRef> {
+        let desc = metal::RenderPassDescriptor::new();
+        let ca = desc
+            .color_attachments()
+            .object_at(0)
+            .ok_or_else(|| anyhow!("RenderPassDescriptor::color_attachments(0) est nul"))?;
+        ca.set_texture(Some(target));
+        ca.set_load_action(metal::MTLLoadAction::DontCare);
+        ca.set_store_action(metal::MTLStoreAction::Store);
+        let enc = cmd.new_render_command_encoder(&desc);
+        enc.set_render_pipeline_state(pipeline);
+        Ok(enc)
+    }
+
     /// Sprite de curseur (mode 7). Rend `Err` quand l'art n'est pas chargeable, pour que
     /// l'appelant retombe sur le curseur dessiné.
     unsafe fn draw_cursor_sprite(
@@ -1411,28 +1446,75 @@ impl Compositor {
         frame: f32,
         cfg: &Cfg,
     ) -> Result<()> {
+        let cmd_buf = self.gpu.context.new_command_buffer();
+        self.encode_compose_passes(cmd_buf, screen, webcam, frame, cfg, false)?;
+        self.submit(cmd_buf);
+        Ok(())
+    }
+
+    /// Chemin export macOS : fusionne `compose_frame` et la conversion `rt -> NV12` vers
+    /// le `CVPixelBuffer` de VideoToolbox dans UN SEUL `MTLCommandBuffer`, puis le soumet
+    /// sans `wait_until_completed()` pour laisser le thread d'encodage attendre en parallèle.
+    /// Retourne `(cmd_buf, skipped_compose)` où `skipped_compose == true` signifie que la
+    /// frame était bit-à-bit identique à la précédente et a réutilisé `self.rt` directement.
+    pub unsafe fn compose_frame_to_nv12_async(
+        &self,
+        screen: *const AVFrame,
+        webcam: *const AVFrame,
+        frame: f32,
+        cfg: &Cfg,
+        out_tex: *mut std::ffi::c_void,
+    ) -> Result<(metal::CommandBuffer, bool)> {
+        let cmd_buf = self.gpu.context.new_command_buffer();
+        let skipped = self.encode_compose_passes(cmd_buf, screen, webcam, frame, cfg, true)?;
+        self.encode_rt_to_nv12(cmd_buf, out_tex)?;
+        self.submit(cmd_buf);
+        Ok((cmd_buf.to_owned(), skipped))
+    }
+
+    /// Encode les passes de composition dans `cmd_buf`. Retourne `Ok(true)` si le cache de
+    /// frame statique a évité de redessiner `self.rt`.
+    unsafe fn encode_compose_passes(
+        &self,
+        cmd_buf: &metal::CommandBufferRef,
+        screen: *const AVFrame,
+        webcam: *const AVFrame,
+        frame: f32,
+        cfg: &Cfg,
+        allow_static_reuse: bool,
+    ) -> Result<bool> {
         if Self::pixel_buffer_of(screen).is_none() {
-            return self.clear_rt();
+            *self.last_static_key.borrow_mut() = None;
+            let pass_desc = metal::RenderPassDescriptor::new();
+            let ca = pass_desc
+                .color_attachments()
+                .object_at(0)
+                .ok_or_else(|| anyhow!("RenderPassDescriptor::color_attachments(0) est nul"))?;
+            ca.set_texture(Some(&self.rt));
+            ca.set_load_action(metal::MTLLoadAction::Clear);
+            ca.set_clear_color(metal::MTLClearColor::new(0.0, 0.0, 0.0, 1.0));
+            ca.set_store_action(metal::MTLStoreAction::Store);
+            cmd_buf.new_render_command_encoder(&pass_desc).end_encoding();
+            return Ok(false);
         }
-        let (sy, suv) = self.nv12_srvs(screen)?;
-        // La caméra peut manquer (clip sans webcam) : son absence ne doit pas emporter
-        // l'écran avec elle.
-        let webcam_tex = self.nv12_srvs(webcam).ok();
+
+        let scene_ref = self.scene.borrow();
+        let cursor_ref = self.cursor.borrow();
+        let lp = *self.live_params.borrow();
+        let use_webcam = lp.has_webcam && !webcam.is_null();
+
         let (stw, sth) = self.tex_dims(screen);
-        let (wtw, wth) = self.tex_dims(webcam);
+        let (wtw, wth) = if use_webcam { self.tex_dims(webcam) } else { (1, 1) };
         let (scw, sch) = ((*screen).width as f32, (*screen).height as f32);
-        let (wcw, wch) = if webcam.is_null() {
-            (1.0, 1.0)
-        } else {
+        let (wcw, wch) = if use_webcam {
             ((*webcam).width as f32, (*webcam).height as f32)
+        } else {
+            (1.0, 1.0)
         };
         let u_max = scw / (stw.max(1)) as f32;
         let v_max = sch / (sth.max(1)) as f32;
         let (rw, rh) = (self.render_w as f32, self.render_h as f32);
 
-        let scene_ref = self.scene.borrow();
-        let cursor_ref = self.cursor.borrow();
-        let lp = *self.live_params.borrow();
         let g = crate::frame_geometry::plan_frame(&FrameGeometryInput {
             render_px: [rw, rh],
             screen_tex_px: [stw as f32, sth as f32],
@@ -1448,7 +1530,48 @@ impl Compositor {
             timeline_t_override: *self.timeline_time.borrow(),
         });
 
-        let cmd_buf = self.gpu.context.new_command_buffer();
+        let cursor_plan = cursor_ref.as_ref().and_then(|track| {
+            crate::frame_geometry::plan_cursor(
+                &g,
+                &crate::frame_geometry::CursorPlanInput {
+                    render_px: [rw, rh],
+                    u_max,
+                    v_max,
+                    cfg,
+                    live: lp,
+                    scene: scene_ref.as_ref(),
+                    track,
+                    t: self.cursor_time.borrow().unwrap_or(frame / crate::frame_geometry::FPS),
+                },
+            )
+        });
+
+        // Vérifie si la frame entière est identique à celle déjà présente dans `self.rt`.
+        let static_key = if allow_static_reuse {
+            compute_static_frame_key(
+                screen,
+                if use_webcam { Some(webcam) } else { None },
+                &g,
+                cursor_plan.as_ref(),
+                scene_ref.as_ref(),
+            )
+        } else {
+            None
+        };
+        if let Some(key) = static_key {
+            if *self.last_static_key.borrow() == Some(key) {
+                return Ok(true);
+            }
+        }
+        *self.last_static_key.borrow_mut() = static_key;
+
+        let (sy, suv) = self.nv12_srvs(screen)?;
+        let webcam_tex = if use_webcam {
+            self.nv12_srvs(webcam).ok()
+        } else {
+            None
+        };
+
         let enc = self.begin_pass(
             cmd_buf,
             &self.rt,
@@ -1657,68 +1780,53 @@ impl Compositor {
         }
 
         // --- curseur --- (parité `compositor_windows.rs`, section « curseur custom »)
-        if let Some(track) = cursor_ref.as_ref() {
-            let plan = crate::frame_geometry::plan_cursor(
-                &g,
-                &crate::frame_geometry::CursorPlanInput {
-                    render_px: [rw, rh],
-                    u_max,
-                    v_max,
-                    cfg,
-                    live: lp,
-                    scene: scene_ref.as_ref(),
-                    track,
-                    t: self.cursor_time.borrow().unwrap_or(frame / crate::frame_geometry::FPS),
-                },
-            );
-            if let Some(plan) = plan {
-                let sprites = scene_ref
-                    .as_ref()
-                    .map(|s| s.cursor.cursor_sprites.clone())
-                    .unwrap_or_default();
-                let kind = plan.cursor_type.as_deref();
-                if plan.taps <= 1 {
-                    let e = self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_main)?;
-                    self.draw_cur_themed(e, &sprites, kind, plan.placement, plan.size_px, 1.0, plan.clip);
-                    e.end_encoding();
-                } else {
-                    // Flou RÉEL, pas des copies discrètes : les N échantillons s'accumulent dans
-                    // un buffer ISOLÉ parti de zéro, puis sont composités « over » sur la scène.
-                    // Les additionner directement sur le RT ajouterait du blanc à ce qui est
-                    // dessous — sur un fond clair, curseur quasi invisible.
-                    let e = self.begin_pass(
-                        cmd_buf,
-                        &self.accum,
-                        Some(metal::MTLClearColor::new(0.0, 0.0, 0.0, 0.0)),
-                        &self.pipeline_add,
-                    )?;
-                    let w = 1.0 / plan.taps as f32;
-                    e.set_blend_color(w, w, w, w);
-                    for k in 0..plan.taps {
-                        let f = k as f32 / (plan.taps - 1) as f32;
-                        self.draw_cur_themed(
-                            e,
-                            &sprites,
-                            kind,
-                            plan.prev_placement.lerp(plan.placement, f),
-                            plan.size_px,
-                            1.0,
-                            plan.clip,
-                        );
-                    }
-                    e.end_encoding();
-
-                    let c = self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_fs_tex)?;
-                    c.set_fragment_texture(0, Some(&self.accum));
-                    c.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
-                    c.end_encoding();
+        if let Some(plan) = cursor_plan {
+            let sprites = scene_ref
+                .as_ref()
+                .map(|s| s.cursor.cursor_sprites.clone())
+                .unwrap_or_default();
+            let kind = plan.cursor_type.as_deref();
+            if plan.taps <= 1 {
+                let e = self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_main)?;
+                self.draw_cur_themed(e, &sprites, kind, plan.placement, plan.size_px, 1.0, plan.clip);
+                e.end_encoding();
+            } else {
+                // Flou RÉEL, pas des copies discrètes : les N échantillons s'accumulent dans
+                // un buffer ISOLÉ parti de zéro, puis sont composités « over » sur la scène.
+                // Les additionner directement sur le RT ajouterait du blanc à ce qui est
+                // dessous — sur un fond clair, curseur quasi invisible.
+                let e = self.begin_pass(
+                    cmd_buf,
+                    &self.accum,
+                    Some(metal::MTLClearColor::new(0.0, 0.0, 0.0, 0.0)),
+                    &self.pipeline_add,
+                )?;
+                let w = 1.0 / plan.taps as f32;
+                e.set_blend_color(w, w, w, w);
+                for k in 0..plan.taps {
+                    let f = k as f32 / (plan.taps - 1) as f32;
+                    self.draw_cur_themed(
+                        e,
+                        &sprites,
+                        kind,
+                        plan.prev_placement.lerp(plan.placement, f),
+                        plan.size_px,
+                        1.0,
+                        plan.clip,
+                    );
                 }
+                e.end_encoding();
+
+                let c = self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_fs_tex)?;
+                c.set_fragment_texture(0, Some(&self.accum));
+                c.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
+                c.end_encoding();
             }
         }
 
-        // --- caméra : ombre PiP puis vidéo ---
-        let enc = self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_main)?;
+        // --- caméra : ombre PiP puis vidéo (uniquement si présente) ---
         if let (true, Some((wy, wuv))) = (lp.has_webcam, webcam_tex.as_ref()) {
+            let enc = self.begin_pass(cmd_buf, &self.rt, None, &self.pipeline_main)?;
             let (cu0, cv0, cu1, cv1) = crate::frame_geometry::cover_crop_uv(
                 [wcw, wch],
                 [wtw as f32, wth as f32],
@@ -1757,9 +1865,8 @@ impl Compositor {
                 wy,
                 wuv,
             );
+            enc.end_encoding();
         }
-
-        enc.end_encoding();
 
         // --- annotations : calque le plus haut, ancré sur le rect ÉCRAN SANS ZOOM ---
         // `s_ann`, pas `s_dst` : le zoom vit dans la boîte depuis l'issue #179, donc `s_dst`
@@ -1775,11 +1882,7 @@ impl Compositor {
             if has_tilted_follow_zoom_annotations { Some(false) } else { None },
         )?;
 
-        // Ni miroir RGBA ni attente ici : le miroir ne sert qu'à `readback_direct` (la
-        // preview), et l'export ne lit jamais le RGBA — le blit pleine résolution était payé
-        // à chaque frame pour rien.
-        self.submit(cmd_buf);
-        Ok(())
+        Ok(false)
     }
 
     /// Efface le RT au noir (utilisé quand `screen` est null ou sans buffer).
@@ -1849,26 +1952,32 @@ impl Compositor {
     /// 1,4 Mo vers le CPU puis laisser VideoToolbox les ré-uploader, on wrappe les deux
     /// plans du buffer de l'encodeur en `MTLTexture` via le même `CVMetalTextureCache` que
     /// le décodage, et on rend dedans. La frame ne quitte jamais le GPU.
-    pub unsafe fn rgb_to_nv12(&self, out_tex: *mut std::ffi::c_void, _slice: u32) -> Result<()> {
-        if out_tex.is_null() {
-            return self.render_nv12();
-        }
+    /// Encode la conversion `self.rt` (RGBA8) → plans NV12 (`y` R8 + `uv` RG8) dans un
+    /// `MTLCommandBuffer` existant sans clear préalable (`MTLLoadAction::DontCare`).
+    unsafe fn encode_rt_to_nv12(
+        &self,
+        cmd_buf: &metal::CommandBufferRef,
+        out_tex: *mut std::ffi::c_void,
+    ) -> Result<()> {
         let cache = &self.metal_texture_cache;
         let y = cache.make_texture_from_pixel_buffer(out_tex, 0, metal::MTLPixelFormat::R8Unorm)?;
         let uv = cache.make_texture_from_pixel_buffer(out_tex, 1, metal::MTLPixelFormat::RG8Unorm)?;
 
-        let cmd_buf = self.gpu.context.new_command_buffer();
         for (target, pipeline) in [(&y, &self.pipeline_fs_y), (&uv, &self.pipeline_fs_uv)] {
-            let enc = self.begin_pass(
-                cmd_buf,
-                target,
-                Some(metal::MTLClearColor::new(0.0, 0.0, 0.0, 1.0)),
-                pipeline,
-            )?;
+            let enc = self.begin_pass_dont_care(cmd_buf, target, pipeline)?;
             enc.set_fragment_texture(0, Some(&self.rt));
             enc.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
             enc.end_encoding();
         }
+        Ok(())
+    }
+
+    pub unsafe fn rgb_to_nv12(&self, out_tex: *mut std::ffi::c_void, _slice: u32) -> Result<()> {
+        if out_tex.is_null() {
+            return self.render_nv12();
+        }
+        let cmd_buf = self.gpu.context.new_command_buffer();
+        self.encode_rt_to_nv12(cmd_buf, out_tex)?;
         // Pas de miroir `Shared`, pas de `getBytes` : c'est tout l'intérêt. On attend
         // quand même, parce que `avcodec_send_frame` va lire ce buffer juste après.
         self.submit(cmd_buf);
@@ -2050,6 +2159,119 @@ impl Compositor {
         // No-op : il n'y a pas de swapchain côté macOS (la preview passe par
         // `readback_direct`, l'export par `render_nv12`).
     }
+}
+
+/// Calcule une empreinte 64 bits de tout ce qui influence `self.rt` pour cette frame.
+/// Retourne `None` dès qu'un élément dynamique ou animé interdit la réutilisation de `self.rt`
+/// (ex. PTS absent, annotation texte animée).
+unsafe fn compute_static_frame_key(
+    screen: *const AVFrame,
+    webcam: Option<*const AVFrame>,
+    g: &crate::frame_geometry::FrameGeometry,
+    cursor_plan: Option<&crate::frame_geometry::CursorPlan>,
+    scene: Option<&Scene>,
+) -> Option<u64> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    const AV_NOPTS_VALUE: i64 = i64::MIN;
+    let screen_pts = (*screen).pts;
+    if screen_pts == AV_NOPTS_VALUE {
+        return None;
+    }
+
+    let mut h = DefaultHasher::new();
+    screen_pts.hash(&mut h);
+    (*screen).width.hash(&mut h);
+    (*screen).height.hash(&mut h);
+
+    if let Some(wf) = webcam {
+        let w_pts = (*wf).pts;
+        if w_pts == AV_NOPTS_VALUE {
+            return None;
+        }
+        true.hash(&mut h);
+        w_pts.hash(&mut h);
+        (*wf).width.hash(&mut h);
+        (*wf).height.hash(&mut h);
+    } else {
+        false.hash(&mut h);
+    }
+
+    let hash_f32 = |h: &mut DefaultHasher, v: f32| {
+        v.to_bits().hash(h);
+    };
+    let hash_f32_arr = |h: &mut DefaultHasher, arr: &[f32]| {
+        for &v in arr {
+            v.to_bits().hash(h);
+        }
+    };
+
+    hash_f32(&mut h, g.mb_taps);
+    hash_f32_arr(&mut h, &g.zoom_rotation);
+    hash_f32(&mut h, g.padding_scale);
+    hash_f32_arr(&mut h, &g.cut);
+    hash_f32_arr(&mut h, &g.s_dst);
+    hash_f32_arr(&mut h, &g.s_dst_prev);
+    hash_f32_arr(&mut h, &g.s_ann);
+    hash_f32(&mut h, g.s_radius);
+    hash_f32_arr(&mut h, &g.w_dst);
+    hash_f32_arr(&mut h, &g.w_dst_prev);
+    hash_f32_arr(&mut h, &g.w_px);
+    hash_f32(&mut h, g.w_radius);
+    hash_f32(&mut h, g.shape_fade);
+
+    match cursor_plan {
+        None => 0u8.hash(&mut h),
+        Some(cp) => {
+            1u8.hash(&mut h);
+            cp.taps.hash(&mut h);
+            hash_f32(&mut h, cp.size_px);
+            hash_f32_arr(&mut h, &cp.clip);
+            cp.cursor_type.hash(&mut h);
+            for pl in [cp.placement, cp.prev_placement] {
+                match pl {
+                    crate::frame_geometry::CursorPlacement::Upright { center } => {
+                        0u8.hash(&mut h);
+                        hash_f32_arr(&mut h, &center);
+                    }
+                    crate::frame_geometry::CursorPlacement::Tilted {
+                        plane_pt,
+                        center_px,
+                        screen_px,
+                        render_px,
+                        ..
+                    } => {
+                        1u8.hash(&mut h);
+                        hash_f32_arr(&mut h, &plane_pt);
+                        hash_f32_arr(&mut h, &center_px);
+                        hash_f32_arr(&mut h, &screen_px);
+                        hash_f32_arr(&mut h, &render_px);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(sc) = scene {
+        let t_sec = g.source_t as f64;
+        for (idx, ann) in sc.annotations.iter().enumerate() {
+            if t_sec >= ann.start_sec && t_sec <= ann.end_sec {
+                // Une annotation texte animée évolue à chaque frame : ne jamais sauter.
+                if ann
+                    .text
+                    .as_ref()
+                    .and_then(|t| t.animation.as_ref())
+                    .is_some()
+                {
+                    return None;
+                }
+                idx.hash(&mut h);
+            }
+        }
+    }
+
+    Some(h.finish())
 }
 
 

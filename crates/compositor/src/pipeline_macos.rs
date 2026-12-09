@@ -155,18 +155,27 @@ impl Decoder {
             // décodeur logiciel devient le goulot et VT reprend l'avantage. D'où un choix
             // sur le profil plutôt qu'un défaut unique.
             let profile = (*dctx).profile;
-            // 66 = baseline, 578 = 66 | 0x200 (le flag « constrained »). Écrits en clair :
-            // bindgen ne génère pas les `FF_PROFILE_*` (des macros), et leurs valeurs sont
-            // figées par l'ABI de libavcodec.
+            // Sur Apple Silicon, le décodage H.264 8 bits logiciel multithread (Baseline,
+            // Main, High) est ~3x plus rapide que VideoToolbox (~500 fps vs ~160 fps à
+            // 2940x1912) et surtout ne rivalise pas avec l'encodeur VideoToolbox sur le
+            // même Media Engine. On réserve VT aux profils 10 bits / HEVC / autres codecs.
             const FF_PROFILE_H264_BASELINE: i32 = 66;
             const FF_PROFILE_H264_CONSTRAINED_BASELINE: i32 = 578;
-            let is_baseline =
-                profile == FF_PROFILE_H264_BASELINE || profile == FF_PROFILE_H264_CONSTRAINED_BASELINE;
+            const FF_PROFILE_H264_MAIN: i32 = 77;
+            const FF_PROFILE_H264_HIGH: i32 = 100;
+            let is_fast_sw_h264 = (*dctx).codec_id == crate::ffi::AVCodecID::AV_CODEC_ID_H264
+                && matches!(
+                    profile,
+                    FF_PROFILE_H264_BASELINE
+                        | FF_PROFILE_H264_CONSTRAINED_BASELINE
+                        | FF_PROFILE_H264_MAIN
+                        | FF_PROFILE_H264_HIGH
+                );
             let forced = std::env::var("OPENSCREEN_MAC_DECODE").ok();
             let want_hw = match forced.as_deref() {
                 Some("software") => false,
                 Some("videotoolbox") => true,
-                _ => !is_baseline,
+                _ => !is_fast_sw_h264,
             };
             let r = if want_hw {
                 crate::ffi::av_hwdevice_ctx_create(
@@ -584,6 +593,10 @@ impl ExportCodec {
             ExportCodec::H265 => &[
                 EncoderCandidate {
                     name: "hevc_videotoolbox",
+                    pix_fmt: crate::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX,
+                },
+                EncoderCandidate {
+                    name: "hevc_videotoolbox",
                     pix_fmt: crate::ffi::AVPixelFormat::AV_PIX_FMT_NV12,
                 },
                 EncoderCandidate {
@@ -766,6 +779,9 @@ impl VideoEncoder {
             (*fc).sw_format = crate::ffi::AVPixelFormat::AV_PIX_FMT_NV12;
             (*fc).width = w;
             (*fc).height = h;
+            // Pool dimensionné pour le pipeline asynchrone (jusqu'à 3 frames GPU en vol +
+            // marge interne VideoToolbox), évitant d'épuiser `av_hwframe_get_buffer`.
+            (*fc).initial_pool_size = 8;
             let mut hw_frames = hw_frames;
             if crate::ffi::av_hwframe_ctx_init(hw_frames) < 0 {
                 crate::ffi::av_buffer_unref(&mut hw_frames);
@@ -776,6 +792,13 @@ impl VideoEncoder {
             (*ctx).hw_frames_ctx = crate::ffi::av_buffer_ref(hw_frames);
             crate::ffi::av_buffer_unref(&mut hw_frames);
             crate::ffi::av_buffer_unref(&mut hw_device);
+        }
+
+        if candidate.name.ends_with("_videotoolbox") && !(*ctx).priv_data.is_null() {
+            // Priorise le débit d'encodage matériel (gain ~35 % sur `hevc_videotoolbox`).
+            let k = std::ffi::CString::new("prio_speed")?;
+            let v = std::ffi::CString::new("1")?;
+            let _ = crate::ffi::av_opt_set((*ctx).priv_data, k.as_ptr(), v.as_ptr(), 0);
         }
 
         if let Err(e) = crate::ffi::averr(
@@ -833,6 +856,30 @@ impl VideoEncoder {
                 "send_frame",
             )
         }
+    }
+
+    /// True when the encoder uses zero-copy VideoToolbox `CVPixelBuffer` frames.
+    pub fn is_vt_zero_copy(&self) -> bool {
+        self.sw.is_null()
+    }
+
+    /// Allocates a writable `AVFrame` backed by a VideoToolbox `CVPixelBuffer` from the
+    /// encoder's `hw_frames_ctx` pool. Caller owns the returned `AVFrame*`.
+    pub unsafe fn alloc_vt_frame(&self) -> Result<(*mut crate::ffi::AVFrame, *mut std::ffi::c_void)> {
+        let mut frame = crate::ffi::av_frame_alloc();
+        if frame.is_null() {
+            bail!("av_frame_alloc (frame VT)");
+        }
+        if crate::ffi::av_hwframe_get_buffer((*self.ctx).hw_frames_ctx, frame, 0) < 0 {
+            crate::ffi::av_frame_free(&mut frame);
+            bail!("av_hwframe_get_buffer (pool VT épuisé)");
+        }
+        let pb = (*frame).data[3] as *mut std::ffi::c_void;
+        if pb.is_null() {
+            crate::ffi::av_frame_free(&mut frame);
+            bail!("frame VT sans CVPixelBuffer dans data[3]");
+        }
+        Ok((frame, pb))
     }
 
     /// Envoie la frame suivante depuis le compositor. Contrairement à `send` (qui prend
@@ -1006,9 +1053,14 @@ pub fn run_composited_multi(
     // fps : explicite > dérivé du premier clip.
     let out_fps = params.fps.unwrap_or(30) as i32;
     // bitrate proportionnel à la surface de sortie (référence : 8Mbps @ 1920x1080).
-    let bit_rate = params.bitrate.unwrap_or_else(|| {
+    // H.265 (HEVC) atteint une qualité équivalente à ~65 % du débit H.264.
+    let base_bit_rate = params.bitrate.unwrap_or_else(|| {
         ((out_w as i64 * out_h as i64 * 8_000_000) / (1920 * 1080)).max(2_000_000)
     });
+    let bit_rate = match params.codec {
+        ExportCodec::H265 => ((base_bit_rate as f64 * 0.65) as i64).max(1_500_000),
+        ExportCodec::H264 => base_bit_rate,
+    };
 
     // ---- decodeurs : un par chemin, réutilisés entre clips (screen ≠ webcam → 2 maps) ----
     let mut screen_decs: std::collections::HashMap<String, Decoder> =
@@ -1044,6 +1096,11 @@ pub fn run_composited_multi(
             crate::ffi::avcodec_parameters_from_context((*ostream).codecpar, ectx),
             "params_from_ctx",
         )?;
+        if matches!(params.codec, ExportCodec::H265) {
+            // QuickTime / Finder / Safari exigent le tag FourCC `hvc1` pour HEVC en MP4
+            // (ffmpeg écrit `hev1` par défaut, ce qui déclenche l'alerte d'incompatibilité).
+            (*(*ostream).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1");
+        }
         (*ostream).time_base = (*ectx).time_base;
     }
 
@@ -1068,58 +1125,270 @@ pub fn run_composited_multi(
     }
     // Un PCM par clip, assemblé après la marche vidéo : c'est elle qui dit combien de
     // frames chaque clip a réellement produit, donc combien d'audio lui revient.
-    let mut clip_pcm: Vec<Option<PlanarPcm>> = (0..clips.len()).map(|_| None).collect();
+    // On pré-décode l'audio de tous les clips en tâche de fond pendant que la vidéo tourne,
+    // afin que l'audio soit déjà prêt à la fin de l'encodage vidéo.
+    let audio_jobs: Vec<(usize, String, f64, f64)> = clips
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.has_audio)
+        .map(|(i, c)| (i, c.screen.clone(), c.source_start_sec, c.source_end_sec))
+        .collect();
+    let audio_predecode_handle = std::thread::spawn(move || {
+        let mut results: Vec<(usize, f64, Result<Option<PlanarPcm>>)> =
+            Vec::with_capacity(audio_jobs.len());
+        for (idx, path, start_sec, end_sec) in audio_jobs {
+            let res = decode_clip_audio(&path, start_sec, end_sec);
+            results.push((idx, end_sec, res));
+        }
+        results
+    });
+
     let mut clip_frame_counts: Vec<u64> = vec![0; clips.len()];
+    let mut clip_actual_ends: Vec<f64> = clips.iter().map(|c| c.source_end_sec).collect();
+    let mut clip_speed_segments: Vec<Vec<crate::regions::SpeedSegment>> =
+        vec![Vec::new(); clips.len()];
 
     let mut opkt = unsafe { crate::ffi::av_packet_alloc() };
 
-    // La marche de timeline est PARTAGÉE (`timeline_walk`) : c'est elle qui décide quelle
-    // frame source appartient à quelle frame de sortie, en tenant compte des régions de
-    // vitesse, du fenêtrage de scène par clip et du curseur. La version maison qui vivait
-    // ici décodait 1:1 en avançant `t` de `1/fps`, donc elle ignorait tout cela — et c'est
-    // exactement le bug de troncature en slow-motion que la doc de `walk_composited_timeline`
-    // raconte avoir déjà coûté une fois.
     let scene = comp.scene_snapshot();
-    frames = unsafe {
-        crate::timeline_walk::walk_composited_timeline(
-            clips,
-            gpu,
-            comp,
-            cfg,
-            out_fps,
-            &scene,
-            &mut screen_decs,
-            &mut webcam_decs,
-            &mut |n| {
-                enc.send_composited(comp, out_w, out_h, n as i64)?;
-                drain_encoder(ectx, octx, ostream, opkt)?;
-                progress(n + 1);
-                Ok(())
-            },
-            &mut |clip_index, source_end_sec, frames_in_clip, speed_segments| {
-                clip_frame_counts[clip_index] = frames_in_clip;
-                let clip = &clips[clip_index];
-                if clip.has_audio && frames_in_clip > 0 {
-                    match decode_clip_audio(&clip.screen, clip.source_start_sec, source_end_sec) {
-                        Ok(Some(pcm)) => {
-                            clip_pcm[clip_index] = Some(stretch_clip_pcm_by_speed(
-                                &pcm,
-                                speed_segments,
-                                out_fps as f64,
-                            ));
-                        }
-                        Ok(None) => eprintln!(
-                            "[pipeline] warning: clip #{clip_index} déclaré audio mais sans flux décodable; silence conservé",
-                        ),
-                        Err(error) => eprintln!(
-                            "[pipeline] warning: décodage audio du clip #{clip_index} échoué ({error:#}); silence conservé",
-                        ),
+    comp.invalidate_static_cache();
+
+    let mut static_skipped: u64 = 0;
+
+    if enc.is_vt_zero_copy() {
+        // ---- Pipeline asynchrone 3 moteurs (Décodage CPU || Rendu Metal || Encodage VT) ----
+        struct SendAvFrame(*mut crate::ffi::AVFrame);
+        unsafe impl Send for SendAvFrame {}
+        impl Drop for SendAvFrame {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        crate::ffi::av_frame_free(&mut self.0);
                     }
                 }
-                Ok(())
-            },
-        )?
-    };
+            }
+        }
+        struct SendCmdBuf(metal::CommandBuffer);
+        unsafe impl Send for SendCmdBuf {}
+        struct SendEncCtx {
+            ectx: *mut crate::ffi::AVCodecContext,
+            octx: *mut crate::ffi::AVFormatContext,
+            ostream: *mut crate::ffi::AVStream,
+            opkt: *mut crate::ffi::AVPacket,
+        }
+        unsafe impl Send for SendEncCtx {}
+
+        struct PendingVtFrame {
+            cmd_buf: SendCmdBuf,
+            out_frame: SendAvFrame,
+            _in_screen: Option<SendAvFrame>,
+            _in_webcam: Option<SendAvFrame>,
+            pts: i64,
+        }
+
+        let (tx, rx) = std::sync::mpsc::sync_channel::<PendingVtFrame>(3);
+        let enc_failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let enc_failed_worker = enc_failed.clone();
+        let enc_ctx_send = SendEncCtx { ectx, octx, ostream, opkt };
+
+        let enc_thread = std::thread::spawn(move || -> Result<()> {
+            let ctx = enc_ctx_send;
+            while let Ok(job) = rx.recv() {
+                job.cmd_buf.0.wait_until_completed();
+                // Libère les références d'entrée dès que Metal a fini de les lire.
+                drop(job._in_screen);
+                drop(job._in_webcam);
+                unsafe {
+                    (*job.out_frame.0).pts = job.pts;
+                    if let Err(e) = crate::ffi::averr(
+                        crate::ffi::avcodec_send_frame(ctx.ectx, job.out_frame.0),
+                        "send_frame_composited_vt",
+                    ) {
+                        enc_failed_worker.store(true, std::sync::atomic::Ordering::Release);
+                        return Err(e);
+                    }
+                    if let Err(e) = drain_encoder(ctx.ectx, ctx.octx, ctx.ostream, ctx.opkt) {
+                        enc_failed_worker.store(true, std::sync::atomic::Ordering::Release);
+                        return Err(e);
+                    }
+                }
+                // `job.out_frame` est libéré ici → renvoie le CVPixelBuffer au pool VT.
+            }
+            Ok(())
+        });
+
+        let walk_result: Result<u64> = unsafe {
+            crate::timeline_walk::walk_timeline_frames(
+                clips,
+                gpu,
+                comp,
+                out_fps,
+                &scene,
+                &mut screen_decs,
+                &mut webcam_decs,
+                &mut |n, sf, wf| {
+                    if enc_failed.load(std::sync::atomic::Ordering::Acquire) {
+                        bail!("video encoder thread failed");
+                    }
+                    let (out_av_frame, pb) = enc.alloc_vt_frame()?;
+                    let out_frame = SendAvFrame(out_av_frame);
+
+                    // Pour les frames matérielles VideoToolbox, clone zéro-copie (refcount+1)
+                    // afin que le décodeur ne réutilise pas l'IOSurface avant la fin du GPU.
+                    let in_screen = if (*sf).format
+                        == crate::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX as i32
+                    {
+                        let cloned = crate::ffi::av_frame_clone(sf);
+                        if !cloned.is_null() {
+                            Some(SendAvFrame(cloned))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    let in_webcam = if !wf.is_null()
+                        && wf != sf
+                        && (*wf).format
+                            == crate::ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX as i32
+                    {
+                        let cloned = crate::ffi::av_frame_clone(wf);
+                        if !cloned.is_null() {
+                            Some(SendAvFrame(cloned))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                    let (cmd_buf, skipped) =
+                        comp.compose_frame_to_nv12_async(sf, wf, n as f32, cfg, pb)?;
+                    if skipped {
+                        static_skipped += 1;
+                    }
+                    if tx
+                        .send(PendingVtFrame {
+                            cmd_buf: SendCmdBuf(cmd_buf),
+                            out_frame,
+                            _in_screen: in_screen,
+                            _in_webcam: in_webcam,
+                            pts: n as i64,
+                        })
+                        .is_err()
+                    {
+                        bail!("video encoder thread terminated early");
+                    }
+                    progress(n + 1);
+                    Ok(())
+                },
+                &mut |clip_index, source_end_sec, frames_in_clip, speed_segments| {
+                    clip_frame_counts[clip_index] = frames_in_clip;
+                    clip_actual_ends[clip_index] = source_end_sec;
+                    clip_speed_segments[clip_index] = speed_segments.to_vec();
+                    Ok(())
+                },
+            )
+        };
+
+        // Ferme le canal et attend la fin de l'encodage de toutes les frames en vol.
+        drop(tx);
+        let enc_thread_res = enc_thread
+            .join()
+            .map_err(|_| anyhow!("video encoder thread panicked"))?;
+
+        // En cas d'erreur / annulation, nettoyer proprement le muxer avant de remonter.
+        match (walk_result, enc_thread_res) {
+            (Ok(n), Ok(())) => {
+                frames = n;
+            }
+            (Err(e), _) | (Ok(_), Err(e)) => {
+                let _ = audio_predecode_handle.join();
+                unsafe {
+                    crate::ffi::avio_closep(&mut pb);
+                    crate::ffi::avformat_free_context(octx);
+                    crate::ffi::av_packet_free(&mut opkt);
+                }
+                return Err(e);
+            }
+        }
+    } else {
+        // Chemin software fallback (synchrone)
+        let walk_result = unsafe {
+            crate::timeline_walk::walk_composited_timeline(
+                clips,
+                gpu,
+                comp,
+                cfg,
+                out_fps,
+                &scene,
+                &mut screen_decs,
+                &mut webcam_decs,
+                &mut |n| {
+                    enc.send_composited(comp, out_w, out_h, n as i64)?;
+                    drain_encoder(ectx, octx, ostream, opkt)?;
+                    progress(n + 1);
+                    Ok(())
+                },
+                &mut |clip_index, source_end_sec, frames_in_clip, speed_segments| {
+                    clip_frame_counts[clip_index] = frames_in_clip;
+                    clip_actual_ends[clip_index] = source_end_sec;
+                    clip_speed_segments[clip_index] = speed_segments.to_vec();
+                    Ok(())
+                },
+            )
+        };
+        match walk_result {
+            Ok(n) => frames = n,
+            Err(e) => {
+                let _ = audio_predecode_handle.join();
+                unsafe {
+                    crate::ffi::avio_closep(&mut pb);
+                    crate::ffi::avformat_free_context(octx);
+                    crate::ffi::av_packet_free(&mut opkt);
+                }
+                return Err(e);
+            }
+        }
+    }
+
+    let t_audio = std::time::Instant::now();
+    // Récupère l'audio pré-décodé en parallèle et applique les régions de vitesse par clip.
+    let mut clip_pcm: Vec<Option<PlanarPcm>> = (0..clips.len()).map(|_| None).collect();
+    if let Ok(predecoded) = audio_predecode_handle.join() {
+        for (clip_index, requested_end_sec, decoded) in predecoded {
+            let frames_in_clip = clip_frame_counts[clip_index];
+            if frames_in_clip == 0 {
+                continue;
+            }
+            let actual_end_sec = clip_actual_ends[clip_index];
+            // Si le clip a été raccourci par rapport à la borne demandée, redécode sur la borne réelle.
+            let final_decoded = if actual_end_sec + 1e-3 < requested_end_sec {
+                decode_clip_audio(
+                    &clips[clip_index].screen,
+                    clips[clip_index].source_start_sec,
+                    actual_end_sec,
+                )
+            } else {
+                decoded
+            };
+            match final_decoded {
+                Ok(Some(pcm)) => {
+                    clip_pcm[clip_index] = Some(stretch_clip_pcm_by_speed(
+                        &pcm,
+                        &clip_speed_segments[clip_index],
+                        out_fps as f64,
+                    ));
+                }
+                Ok(None) => eprintln!(
+                    "[pipeline] warning: clip #{clip_index} déclaré audio mais sans flux décodable; silence conservé",
+                ),
+                Err(error) => eprintln!(
+                    "[pipeline] warning: décodage audio du clip #{clip_index} échoué ({error:#}); silence conservé",
+                ),
+            }
+        }
+    }
 
     // Flush : un null frame à l'encodeur finalise son bitstream.
     unsafe {
@@ -1145,7 +1414,12 @@ pub fn run_composited_multi(
         crate::ffi::av_packet_free(&mut opkt);
     }
 
+    let audio_tail_s = t_audio.elapsed().as_secs_f64();
     let wall_s = t0.elapsed().as_secs_f64();
+    let eff_fps = if wall_s > 0.0 { frames as f64 / wall_s } else { 0.0 };
+    eprintln!(
+        "[export-perf] {out_w}x{out_h}@{out_fps}fps frames={frames} wall={wall_s:.2}s fps={eff_fps:.1} static_skipped={static_skipped} audio_tail={audio_tail_s:.2}s"
+    );
     Ok(Stats {
         frames,
         wall_s,
