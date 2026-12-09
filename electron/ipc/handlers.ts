@@ -18,10 +18,6 @@ import {
 } from "electron";
 import { isNativeCameraPreviewFrame } from "../../src/lib/cameraOverlay";
 import {
-	type NativeLinuxRecordingRequest,
-	portalCursorMode,
-} from "../../src/lib/nativeLinuxRecording";
-import {
 	type NativeMacRecordingRequest,
 	parseMacWindowIdFromSourceId,
 } from "../../src/lib/nativeMacRecording";
@@ -57,13 +53,8 @@ import {
 } from "../media/cursorSidecar";
 import { findMediaLinksByFingerprint, registerMediaLinks } from "../media/mediaLinksRegistry";
 import { relinkProjectMedia } from "../media/projectMediaRelinker";
-import {
-	type LinuxCaptureSourceKind,
-	LinuxNativeCaptureSession,
-} from "../native-bridge/capture/linuxNativeCaptureSession";
 import { createCursorRecordingSession } from "../native-bridge/cursor/recording/factory";
 import { requestMacCursorAccessibilityAccess } from "../native-bridge/cursor/recording/macNativeCursorRecordingSession";
-import { findPipeWireCursorHelperPath } from "../native-bridge/cursor/recording/pipeWireCursorRecordingSession";
 import type { CursorRecordingSession } from "../native-bridge/cursor/recording/session";
 import {
 	terminateNativeWindowsCapture,
@@ -612,132 +603,6 @@ let nativeMacPauseRanges: Array<{ startMs: number; endMs: number }> = [];
 let nativeMacIsPaused = false;
 // Global frame of the region captured by the SCK helper (see getSelectedSourceBounds).
 let activeMacCaptureBounds: Rectangle | null = null;
-let linuxNativeCaptureSession: LinuxNativeCaptureSession | null = null;
-let linuxNativeCaptureRecordingId: number | null = null;
-let linuxNativeCaptureCursorMode: CursorCaptureMode = "editable-overlay";
-/** What the portal granted for the running capture, for the tray's label. */
-let linuxNativeCaptureSourceLabel: string | null = null;
-/**
- * A portal session negotiated ahead of the countdown, waiting to be armed.
- *
- * Held here rather than in the renderer because the helper is a child process of
- * THIS process: a renderer that reloads, or a countdown abandoned without a
- * cancel, would otherwise leak a live ScreenCast session — the compositor's
- * "screen is being shared" indicator with nothing recording behind it.
- */
-let preparedLinuxCapture: {
-	session: LinuxNativeCaptureSession;
-	outputPath: string;
-	/** What the helper was actually spawned with. See [`captureSettingsOf`]. */
-	request: NativeLinuxRecordingRequest;
-} | null = null;
-/**
- * Identifies the prepare that is still waiting on the picker.
- *
- * The slot above is only filled AFTER an await with no upper bound — a human is
- * reading a dialog. For that whole window it is null, so without this token a
- * cancel would find nothing to cancel and a second prepare would find nothing to
- * supersede: the first session would then assign itself afterwards and stay
- * alive, holding a ScreenCast grant and the compositor's sharing indicator with
- * nothing recording behind it.
- */
-let preparingLinuxCaptureToken: symbol | null = null;
-
-/**
- * Claims the prepared session when it matches the recording about to start.
- *
- * A mismatch means the prepare was for a recording that never happened, so it is
- * discarded rather than reused: arming it would record against the wrong output
- * path, and leaving it would strand a portal session.
- */
-function takePreparedLinuxSession(
-	outputPath: string,
-	request: NativeLinuxRecordingRequest,
-): LinuxNativeCaptureSession | null {
-	const prepared = preparedLinuxCapture;
-	if (!prepared) {
-		return null;
-	}
-	preparedLinuxCapture = null;
-	if (prepared.outputPath !== outputPath) {
-		console.warn("[native-linux] discarding a prepared session for a different recording");
-		prepared.session.discard();
-		return null;
-	}
-	// EVERY CAPTURE SETTING IS FIXED AT SPAWN. `arm()` only writes `record`, so a
-	// prepared helper is already running with the audio and cursor settings it
-	// was created with — and the HUD does not lock its controls during the
-	// countdown, so the user really can change them in between. Reusing the
-	// session would record one thing while the app believed another, including
-	// the cursor mode that decides whether the editor draws its own pointer.
-	if (captureSettingsOf(prepared.request) !== captureSettingsOf(request)) {
-		console.info("[native-linux] settings changed during the countdown; renegotiating");
-		prepared.session.discard();
-		return null;
-	}
-	return prepared.session;
-}
-
-/** The request fields baked into the helper's spawn arguments, canonicalised. */
-function captureSettingsOf(request: NativeLinuxRecordingRequest): string {
-	return JSON.stringify({
-		fps: request.video?.fps ?? null,
-		bitrate: request.video?.bitrate ?? null,
-		system: request.audio?.system?.enabled ?? false,
-		microphone: request.audio?.microphone?.enabled ?? false,
-		deviceName: request.audio?.microphone?.deviceName ?? null,
-		gain: request.audio?.microphone?.gain ?? null,
-		cursor: normalizeCursorCaptureMode(request?.cursor?.mode) ?? "editable-overlay",
-	});
-}
-
-/** Tears down a prepared-but-unarmed session, e.g. an abandoned countdown. */
-function discardPreparedLinuxCapture(reason: string) {
-	// Invalidate any negotiation still in flight, so the session it is about to
-	// produce is discarded on arrival instead of stranded.
-	preparingLinuxCaptureToken = null;
-	if (!preparedLinuxCapture) {
-		return;
-	}
-	console.info(`[native-linux] discarding the prepared capture: ${reason}`);
-	preparedLinuxCapture.session.discard();
-	preparedLinuxCapture = null;
-}
-
-/**
- * Names what the portal handed over, for the tray tooltip.
- *
- * There is no window title to show: the ScreenCast portal reports a kind and a
- * PipeWire node id, never a name. Reporting the kind is the most that can be
- * said honestly, and an unknown kind stays unknown — calling it "Screen" would
- * be the same guess that put a window's name on a full-screen recording.
- */
-function linuxSourceLabel(kind?: LinuxCaptureSourceKind): string {
-	switch (kind) {
-		case "window":
-			return mainT("common", "recordingSource.window");
-		case "monitor":
-			return mainT("common", "recordingSource.screen");
-		case "virtual":
-			return mainT("common", "recordingSource.virtual");
-		default:
-			return mainT("common", "recordingSource.unknown");
-	}
-}
-/**
- * NO PORTAL RESTORE TOKEN IS KEPT, AND THAT IS DELIBERATE.
- *
- * A token used to be persisted here so the compositor's picker would not appear
- * on every recording. It is gone because it made "record this window" record the
- * whole screen instead. A restore token is bound to the source it was minted
- * for, so once any monitor had been approved the portal restored that monitor on
- * every later run and stopped raising the picker at all — and `SelectSources`
- * has no parameter naming a source, so the app could not ask for anything else.
- * On Wayland the picker IS the source chooser; suppressing it left the user with
- * no way to change what they were recording.
- *
- * Answering the picker each time is the cost of being able to choose at all.
- */
 
 // ponytail: the sidecar readers used to live here, ~150 lines of parsing wedged
 // between the capture state machine and the asset-path helpers, reachable only
@@ -1025,16 +890,6 @@ async function resolveDirectShowWebcamClsid(deviceName?: string) {
 }
 
 async function startCursorRecording(recordingId?: number) {
-	// On Linux the native capture helper already produces cursor samples, from
-	// the SAME portal session that produces the pixels. Spawning the cursor-only
-	// helper alongside it would open a SECOND portal session — and since
-	// SelectSources may be called once per session, that means a second picker
-	// in front of the user, for a stream nothing consumes. The double prompt is
-	// precisely what the native path exists to remove.
-	if (linuxNativeCaptureSession) {
-		return;
-	}
-
 	if (cursorRecordingSession) {
 		pendingCursorRecordingData = await cursorRecordingSession.stop();
 		cursorRecordingSession = null;
@@ -1914,18 +1769,6 @@ export function registerIpcHandlers(
 	ipcMain.handle("open-source-selector", async (_event, requestedKind?: unknown) => {
 		const preferredSourceKind =
 			requestedKind === "screen" || requestedKind === "window" ? requestedKind : undefined;
-		// Nothing to open on Linux WHEN THE NATIVE HELPER IS THERE. The selector's
-		// own `desktopCapturer.getSources()` raises a portal dialog — a SECOND
-		// one, for a session that is thrown away — and whatever it returns cannot
-		// reach the helper, because `SelectSources` has no parameter naming a
-		// source. Refusing keeps that dialog from appearing at all.
-		//
-		// Without the helper the recorder falls back to Chromium's capture, which
-		// DOES consume a source id, so the picker has to stay reachable there or
-		// that path could never start.
-		if (process.platform === "linux" && findPipeWireCursorHelperPath()) {
-			return { opened: false, reason: "portal-owns-selection" };
-		}
 
 		// Do not gate this window on getMediaAccessStatus("screen"). macOS can report
 		// a stale denied value even while ScreenClub is enabled in System Settings.
@@ -2044,290 +1887,6 @@ export function registerIpcHandlers(
 		return helperPath
 			? { success: true, available: true, helperPath }
 			: { success: true, available: false, reason: "missing-helper" };
-	});
-
-	ipcMain.handle("is-native-linux-capture-available", async () => {
-		if (process.platform !== "linux") {
-			return { success: true, available: false, reason: "unsupported-platform" };
-		}
-
-		const helperPath = findPipeWireCursorHelperPath();
-		return helperPath
-			? { success: true, available: true, helperPath }
-			: { success: true, available: false, reason: "missing-helper" };
-	});
-
-	/**
-	 * Raises the compositor's picker and stops there, holding the grant.
-	 *
-	 * Best-effort by contract: every failure returns `success: false` rather than
-	 * throwing, because the caller's fallback is simply to start normally and get
-	 * the picker after its countdown — the behaviour that shipped before this
-	 * existed. Nothing downstream may depend on a prepare having succeeded.
-	 */
-	ipcMain.handle(
-		"prepare-native-linux-recording",
-		async (_, request: NativeLinuxRecordingRequest) => {
-			if (process.platform !== "linux") {
-				return { success: false, reason: "unsupported-platform" };
-			}
-			if (linuxNativeCaptureSession) {
-				return { success: false, reason: "already-recording" };
-			}
-			discardPreparedLinuxCapture("superseded by a new prepare");
-			const token = Symbol("prepare-native-linux-recording");
-			preparingLinuxCaptureToken = token;
-
-			try {
-				if (!findPipeWireCursorHelperPath()) {
-					return { success: false, reason: "missing-helper" };
-				}
-				const recordingId =
-					typeof request?.recordingId === "number" && Number.isFinite(request.recordingId)
-						? request.recordingId
-						: Date.now();
-				const outputPath = path.join(RECORDINGS_DIR, `${RECORDING_FILE_PREFIX}${recordingId}.mp4`);
-				const cursorCaptureMode =
-					normalizeCursorCaptureMode(request?.cursor?.mode) ?? "editable-overlay";
-
-				await fs.mkdir(RECORDINGS_DIR, { recursive: true });
-
-				const session = new LinuxNativeCaptureSession({
-					outputPath,
-					cursorMode: portalCursorMode(cursorCaptureMode),
-					fps: request.video.fps,
-					...(request.video.bitrate ? { bitrate: request.video.bitrate } : {}),
-					audio: {
-						system: { enabled: request.audio.system.enabled },
-						microphone: {
-							enabled: request.audio.microphone.enabled,
-							...(request.audio.microphone.deviceName
-								? { deviceName: request.audio.microphone.deviceName }
-								: {}),
-							gain: request.audio.microphone.gain,
-						},
-					},
-					maxCursorSamples: MAX_CURSOR_SAMPLES,
-					deferStart: true,
-				});
-
-				await session.start();
-				// The picker is up now. No timeout: a human is reading a dialog.
-				await session.waitUntilSourceSelected();
-
-				// Cancelled or superseded while the picker was up. Discard rather
-				// than assign: this grant is for a recording nobody is waiting for
-				// any more, and keeping it would leave the sharing indicator on.
-				if (preparingLinuxCaptureToken !== token) {
-					session.discard();
-					return { success: false, reason: "cancelled" };
-				}
-				preparingLinuxCaptureToken = null;
-
-				preparedLinuxCapture = { session, outputPath, request };
-				return {
-					success: true,
-					recordingId,
-					sourceKind: session.grantedSourceKind ?? null,
-				};
-			} catch (error) {
-				console.warn("Could not prepare the native Linux capture:", error);
-				discardPreparedLinuxCapture("prepare failed");
-				return { success: false, error: String(error) };
-			}
-		},
-	);
-
-	/** Drops a prepared session, e.g. when the countdown was cancelled. */
-	ipcMain.handle("cancel-native-linux-prepare", async () => {
-		discardPreparedLinuxCapture("cancelled by the renderer");
-		return { success: true };
-	});
-
-	ipcMain.handle(
-		"start-native-linux-recording",
-		async (_, request: NativeLinuxRecordingRequest) => {
-			try {
-				if (process.platform !== "linux") {
-					return { success: false, error: "Native Linux capture requires Linux." };
-				}
-				if (linuxNativeCaptureSession) {
-					return { success: false, error: "Native Linux capture is already running." };
-				}
-				if (!findPipeWireCursorHelperPath()) {
-					return { success: false, error: "Native Linux capture helper is not available." };
-				}
-
-				const recordingId =
-					typeof request?.recordingId === "number" && Number.isFinite(request.recordingId)
-						? request.recordingId
-						: Date.now();
-				const outputPath = path.join(RECORDINGS_DIR, `${RECORDING_FILE_PREFIX}${recordingId}.mp4`);
-				const cursorCaptureMode =
-					normalizeCursorCaptureMode(request?.cursor?.mode) ?? "editable-overlay";
-
-				await fs.mkdir(RECORDINGS_DIR, { recursive: true });
-
-				// A session prepared before the countdown, if there was one. Taking
-				// it here rather than requiring it is what keeps every caller
-				// working: a path that never prepared still gets a full start
-				// below, just with the picker after its countdown instead of
-				// before. Nothing has to know which path it is on.
-				const prepared = takePreparedLinuxSession(outputPath, request);
-				const session =
-					prepared ??
-					new LinuxNativeCaptureSession({
-						outputPath,
-						cursorMode: portalCursorMode(cursorCaptureMode),
-						fps: request.video.fps,
-						...(request.video.bitrate ? { bitrate: request.video.bitrate } : {}),
-						audio: {
-							system: { enabled: request.audio.system.enabled },
-							microphone: {
-								enabled: request.audio.microphone.enabled,
-								...(request.audio.microphone.deviceName
-									? { deviceName: request.audio.microphone.deviceName }
-									: {}),
-								gain: request.audio.microphone.gain,
-							},
-						},
-						maxCursorSamples: MAX_CURSOR_SAMPLES,
-					});
-
-				console.info("[native-linux] starting capture", {
-					outputPath,
-					prepared: Boolean(prepared),
-					cursor: { mode: cursorCaptureMode },
-					audio: request.audio,
-					video: request.video,
-				});
-
-				if (!prepared) {
-					await session.start();
-					// Blocks until the user answers the portal picker, which has no
-					// upper bound. On this path the countdown has already run.
-					await session.waitUntilSourceSelected();
-				}
-				// Idempotent, and a no-op for a session that was not deferred.
-				session.arm();
-				await session.waitUntilCapturing();
-
-				linuxNativeCaptureSession = session;
-				linuxNativeCaptureRecordingId = recordingId;
-				linuxNativeCaptureCursorMode = cursorCaptureMode;
-
-				// The portal's answer, not an in-app selection — on Wayland there
-				// is none to have. This used to read `selectedSource || { name:
-				// "Screen" }`, so the tray confidently displayed the name of a
-				// window the capture had never been told about.
-				linuxNativeCaptureSourceLabel = linuxSourceLabel(session.grantedSourceKind);
-				if (onRecordingStateChange) {
-					onRecordingStateChange(true, linuxNativeCaptureSourceLabel);
-				}
-
-				return { success: true, recordingId, path: outputPath };
-			} catch (error) {
-				console.error("Failed to start native Linux recording:", error);
-				linuxNativeCaptureSession = null;
-				linuxNativeCaptureRecordingId = null;
-				linuxNativeCaptureCursorMode = "editable-overlay";
-				return { success: false, error: String(error) };
-			}
-		},
-	);
-
-	ipcMain.handle("pause-native-linux-recording", async () => {
-		if (!linuxNativeCaptureSession) {
-			return { success: false, error: "Native Linux capture is not running." };
-		}
-		linuxNativeCaptureSession.pause();
-		return { success: true };
-	});
-
-	ipcMain.handle("resume-native-linux-recording", async () => {
-		if (!linuxNativeCaptureSession) {
-			return { success: false, error: "Native Linux capture is not running." };
-		}
-		linuxNativeCaptureSession.resume();
-		return { success: true };
-	});
-
-	ipcMain.handle("stop-native-linux-recording", async (_, discard?: boolean) => {
-		const session = linuxNativeCaptureSession;
-		const recordingId = linuxNativeCaptureRecordingId ?? Date.now();
-		const cursorCaptureMode = linuxNativeCaptureCursorMode;
-
-		if (!session) {
-			return { success: false, error: "Native Linux capture is not running." };
-		}
-
-		try {
-			if (discard) {
-				session.discard();
-				const discarded = path.join(RECORDINGS_DIR, `${RECORDING_FILE_PREFIX}${recordingId}.mp4`);
-				await Promise.all([
-					fs.rm(discarded, { force: true }),
-					fs.rm(`${discarded}.cursor.json`, { force: true }),
-				]);
-				return { success: true, discarded: true };
-			}
-
-			const result = await session.stop();
-
-			// The helper collects cursor samples itself, from the same portal
-			// session that produced the pixels, so there is no separate sampler
-			// to stop and no clock offset to correct — the two are one recording.
-			if (cursorCaptureMode === "editable-overlay" && result.cursor.samples.length > 0) {
-				await fs.writeFile(
-					`${result.path}.cursor.json`,
-					JSON.stringify(result.cursor, null, 2),
-					"utf-8",
-				);
-			}
-
-			const session_: RecordingSession = {
-				screenVideoPath: result.path,
-				createdAt: recordingId,
-				cursorCaptureMode,
-			};
-			setCurrentRecordingSessionState(session_);
-			currentProjectPath = null;
-
-			const sessionManifestPath = path.join(
-				RECORDINGS_DIR,
-				`${path.parse(result.path).name}${RECORDING_SESSION_SUFFIX}`,
-			);
-			await fs.writeFile(sessionManifestPath, JSON.stringify(session_, null, 2), "utf-8");
-			await registerRecordingMediaLinks(result.path, { cursorCaptureMode });
-
-			console.info("[native-linux] capture stored", {
-				path: result.path,
-				frames: result.frames,
-				droppedFrames: result.droppedFrames,
-				durationMs: result.durationMs,
-				videoEncoder: result.videoEncoder,
-				cursorSamples: result.cursor.samples.length,
-			});
-
-			return {
-				success: true,
-				path: result.path,
-				session: session_,
-				message: "Native Linux recording session stored successfully",
-			};
-		} catch (error) {
-			console.error("Failed to stop native Linux recording:", error);
-			return { success: false, error: String(error) };
-		} finally {
-			linuxNativeCaptureSession = null;
-			linuxNativeCaptureRecordingId = null;
-			linuxNativeCaptureCursorMode = "editable-overlay";
-			const stoppedLabel = linuxNativeCaptureSourceLabel ?? linuxSourceLabel();
-			linuxNativeCaptureSourceLabel = null;
-			if (onRecordingStateChange) {
-				onRecordingStateChange(false, stoppedLabel);
-			}
-		}
 	});
 
 	ipcMain.handle(
@@ -3122,16 +2681,6 @@ export function registerIpcHandlers(
 				return { success: false, error: "Native macOS webcam attachment requires macOS." };
 			}
 			return attachNativeWebcamRecording("macOS", payload);
-		},
-	);
-
-	ipcMain.handle(
-		"attach-native-linux-webcam-recording",
-		async (_, payload: AttachNativeMacWebcamRecordingInput) => {
-			if (process.platform !== "linux") {
-				return { success: false, error: "Native Linux webcam attachment requires Linux." };
-			}
-			return attachNativeWebcamRecording("Linux", payload);
 		},
 	);
 
