@@ -11,7 +11,7 @@
   "asarUnpack": [
     "**/*.node"
   ],
-  "productName": "ScreenClub",
+  "productName": "ZakiStudio",
   // Fails the build when compositor_view.node is older than the crates/ Rust sources. Plain
   // `npm run build` does not rebuild the addon, and a stale one fails SILENTLY at runtime
   // (unknown scene fields are #[serde(default)]) rather than erroring. See the script header
@@ -116,10 +116,10 @@
       }
     ],
     "extendInfo": {
-      "NSAudioCaptureUsageDescription": "ScreenClub needs audio capture permission to record system audio.",
-      "NSMicrophoneUsageDescription": "ScreenClub needs microphone access to record voice audio.",
-      "NSCameraUsageDescription": "ScreenClub needs camera access to record webcam video.",
-      "NSScreenCaptureUsageDescription": "ScreenClub needs screen recording permission to detect and capture windows.",
+      "NSAudioCaptureUsageDescription": "ZakiStudio needs audio capture permission to record system audio.",
+      "NSMicrophoneUsageDescription": "ZakiStudio needs microphone access to record voice audio.",
+      "NSCameraUsageDescription": "ZakiStudio needs camera access to record webcam video.",
+      "NSScreenCaptureUsageDescription": "ZakiStudio needs screen recording permission to detect and capture windows.",
       "NSCameraUseContinuityCameraDeviceType": true
     }
   },
@@ -272,13 +272,13 @@
   },
   // Microsoft Store packaging identity, from Partner Center's "Product identity" page
   // Keep the assigned Partner Center identity for update compatibility. The
-  // user-visible application name is ScreenClub.
+  // user-visible application name is ZakiStudio.
   "appx": {
     "identityName": "EtienneLescot.OpenScreen",
     "publisher": "CN=03B0FC8C-2067-45D9-BE82-9F15CE264B4A",
     "publisherDisplayName": "Etienne Lescot",
     "applicationId": "Openscreen",
-    "displayName": "ScreenClub",
+    "displayName": "ZakiStudio",
     "backgroundColor": "transparent",
     "capabilities": ["runFullTrust", "microphone", "webcam"],
     // Mirrors SUPPORTED_LOCALES in src/i18n/config.ts. This list is what the Store

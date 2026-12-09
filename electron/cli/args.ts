@@ -1,4 +1,4 @@
-// Pure argv parser for the ScreenClub CLI. No Electron imports so it can be
+// Pure argv parser for the ZakiStudio CLI. No Electron imports so it can be
 // unit-tested under plain vitest.
 
 import path from "node:path";
@@ -41,17 +41,17 @@ const SUBCOMMANDS = new Set([
 	"-h",
 ]);
 
-export const CLI_USAGE = `ScreenClub CLI
+export const CLI_USAGE = `ZakiStudio CLI
 
 Usage:
-  screenclub export <project.openscreen> [options]   Render a project to MP4/GIF
-  screenclub record [options]                        Record the screen headlessly
-  screenclub sources [--json]                        List displays, windows and microphones
-  screenclub pack <project.openscreen> --out <dir>   Copy project + media into one portable folder
-  screenclub captions <project.openscreen>           Add auto-captions (on-device Whisper) to a project
+  zakistudio export <project.openscreen> [options]   Render a project to MP4/GIF
+  zakistudio record [options]                        Record the screen headlessly
+  zakistudio sources [--json]                        List displays, windows and microphones
+  zakistudio pack <project.openscreen> --out <dir>   Copy project + media into one portable folder
+  zakistudio captions <project.openscreen>           Add auto-captions (on-device Whisper) to a project
                      [--min-words <n>] [--max-words <n>]
-  screenclub info <project.openscreen> [--json]      Inspect a project file
-  screenclub help                                    Show this help
+  zakistudio info <project.openscreen> [--json]      Inspect a project file
+  zakistudio help                                    Show this help
 
 Export options:
   -o, --out <path>          Output file (.mp4 or .gif). Default: next to the project file

@@ -78,12 +78,12 @@
 	"permissions": {
 		"screenRecording": {
 			"title": "画面収録の権限が必要です",
-			"detail": "macOSのシステム設定でScreenClubの画面収録を許可し、戻って画面またはウインドウを選択してください。",
+			"detail": "macOSのシステム設定でZakiStudioの画面収録を許可し、戻って画面またはウインドウを選択してください。",
 			"openSettings": "システム設定を開く"
 		},
 		"accessibility": {
 			"title": "編集可能なカーソルにはアクセシビリティ権限が必要です",
-			"detail": "システム設定のプライバシーとセキュリティからアクセシビリティを開き、ScreenClubを許可してください。",
+			"detail": "システム設定のプライバシーとセキュリティからアクセシビリティを開き、ZakiStudioを許可してください。",
 			"missingHelper": "このビルドにカーソルヘルパーがありません。macOSネイティブヘルパーを再ビルドするか、システムカーソルに切り替えてください。",
 			"openSettings": "アクセシビリティ設定を開く"
 		}
@@ -92,12 +92,12 @@
 		"saveGif": "エクスポートしたGIFを保存",
 		"saveVideo": "エクスポートした動画を保存",
 		"selectVideo": "動画ファイルを選択",
-		"saveProject": "ScreenClub プロジェクトを保存",
-		"openProject": "ScreenClub プロジェクトを開く",
+		"saveProject": "ZakiStudio プロジェクトを保存",
+		"openProject": "ZakiStudio プロジェクトを開く",
 		"gifImage": "GIF 画像",
 		"mp4Video": "MP4 動画",
 		"videoFiles": "動画ファイル",
-		"openscreenProject": "ScreenClub プロジェクト",
+		"openscreenProject": "ZakiStudio プロジェクト",
 		"allFiles": "すべてのファイル"
 	}
 }

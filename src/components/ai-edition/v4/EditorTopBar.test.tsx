@@ -42,9 +42,9 @@ function renderTopBar(projectTitle: string | null) {
 }
 
 describe("ProjectNameField (issue #180)", () => {
-	it("does not render ScreenClub branding in the studio top bar", () => {
+	it("does not render ZakiStudio branding in the studio top bar", () => {
 		renderTopBar("Demo Project");
-		expect(screen.queryByText("ScreenClub")).not.toBeInTheDocument();
+		expect(screen.queryByText("ZakiStudio")).not.toBeInTheDocument();
 	});
 
 	it("renders the project title on the button", () => {
