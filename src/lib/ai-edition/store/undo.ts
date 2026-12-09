@@ -4,7 +4,7 @@
 // stack to roll back / roll forward. Designed to be small and side-effect
 // free so it works in any renderer.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { AxcutDocument } from "../schema";
 import { useProjectStore } from "./projectStore";
 
@@ -14,15 +14,50 @@ const MAX_HISTORY = 50;
 const past: Snapshot[] = [];
 const future: Snapshot[] = [];
 
+type HistoryListener = () => void;
+const listeners = new Set<HistoryListener>();
+let historyVersion = 0;
+
+function notifyHistory() {
+	historyVersion += 1;
+	for (const listener of listeners) listener();
+}
+
+function subscribeHistory(listener: HistoryListener) {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+function getHistoryVersion() {
+	return historyVersion;
+}
+
 export function pushHistory(snapshot: Snapshot) {
 	past.push(snapshot);
 	if (past.length > MAX_HISTORY) past.shift();
 	future.length = 0;
+	notifyHistory();
 }
 
 export function clearHistory() {
+	if (past.length === 0 && future.length === 0) return;
 	past.length = 0;
 	future.length = 0;
+	notifyHistory();
+}
+
+export function useUndoRedoState(): { canUndo: boolean; canRedo: boolean } {
+	useSyncExternalStore(subscribeHistory, getHistoryVersion, getHistoryVersion);
+	const projectId = useProjectStore((s) => s.projectId);
+	if (!projectId) return { canUndo: false, canRedo: false };
+	const topPast = past[past.length - 1];
+	const topFuture = future[future.length - 1];
+	return {
+		canUndo: Boolean(topPast && topPast.projectId === projectId),
+		canRedo: Boolean(topFuture && topFuture.projectId === projectId),
+	};
 }
 
 export function undo(): boolean {
@@ -40,6 +75,7 @@ export function undo(): boolean {
 		revision: current.revision + 1,
 		dirty: true,
 	}));
+	notifyHistory();
 	return true;
 }
 
@@ -58,6 +94,7 @@ export function redo(): boolean {
 		revision: current.revision + 1,
 		dirty: true,
 	}));
+	notifyHistory();
 	return true;
 }
 

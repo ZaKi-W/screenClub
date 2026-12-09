@@ -93,7 +93,9 @@
 			"edit": "تحرير",
 			"rec": "تسجيل"
 		},
-		"recordScreen": "تسجيل"
+		"recordScreen": "تسجيل",
+		"undo": "تراجع",
+		"redo": "إعادة"
 	},
 	"aspectRatio": {
 		"label": "نسبة العرض إلى الارتفاع",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "لا توجد بطاقة رسومات متوافقة — تتم المعالجة على المعالج، لذا يكون التشغيل أبطأ.",
 		"exportWarning": "لا توجد بطاقة رسومات متوافقة: يتم هذا التصدير على المعالج وسيستغرق وقتًا أطول بكثير من المعتاد."
+	},
+	"settingsDialog": {
+		"title": "الإعدادات",
+		"general": "عام",
+		"shortcuts": "اختصارات لوحة المفاتيح",
+		"language": "اللغة",
+		"languageDescription": "اختر لغة العرض لتطبيق ZakiStudio.",
+		"previewPerformance": "أداء المعاينة",
+		"previewPerformanceDescription": "وازن بين سلاسة العرض والتفاصيل البصرية أثناء التحرير.",
+		"previewModes": {
+			"quality": "الجودة",
+			"qualityDesc": "60 إطار/ث سلسة · معاينة كاملة",
+			"performance": "الأداء",
+			"performanceDesc": "60 إطار/ث سلسة · معاينة مخففة",
+			"powerSaving": "توفير الطاقة",
+			"powerSavingDesc": "30 إطار/ث · معاينة مخففة"
+		}
 	}
 }

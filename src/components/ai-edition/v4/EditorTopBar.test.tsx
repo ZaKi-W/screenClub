@@ -15,30 +15,38 @@ import { EditorTopBar } from "./EditorTopBar";
 
 const noop = () => undefined;
 
-function renderTopBar(projectTitle: string | null) {
+function renderTopBar(
+	projectTitle: string | null,
+	opts?: { canUndo?: boolean; canRedo?: boolean },
+) {
 	const onRename = vi.fn();
-	const onOpenRecorder = vi.fn();
+	const onUndo = vi.fn();
+	const onRedo = vi.fn();
+	const onOpenSettings = vi.fn();
 	render(
 		<EditorTopBar
 			mode="edit"
 			onModeChange={noop}
 			projectTitle={projectTitle}
 			dirty={false}
+			canUndo={opts?.canUndo ?? false}
+			canRedo={opts?.canRedo ?? false}
 			canExport={false}
 			chatOpen={false}
 			actions={{
 				openProject: noop,
 				newProject: noop,
 				save: noop,
+				undo: onUndo,
+				redo: onRedo,
 				export: noop,
-				openRecorder: onOpenRecorder,
-				openSettings: noop,
+				openSettings: onOpenSettings,
 				renameProject: onRename,
 				toggleChat: noop,
 			}}
 		/>,
 	);
-	return { onRename, onOpenRecorder };
+	return { onRename, onUndo, onRedo, onOpenSettings };
 }
 
 describe("ProjectNameField (issue #180)", () => {
@@ -124,9 +132,27 @@ describe("ProjectNameField (issue #180)", () => {
 		expect(button.getAttribute("style") ?? "").not.toMatch(/all\s*:\s*unset/);
 	});
 
-	it("invokes openRecorder when the topbar record button is clicked", () => {
-		const { onOpenRecorder } = renderTopBar("Demo Project");
-		fireEvent.click(screen.getByRole("button", { name: "topbar.recordScreen" }));
-		expect(onOpenRecorder).toHaveBeenCalledTimes(1);
+	it("omits the redundant record button and language switcher from the top bar", () => {
+		renderTopBar("Demo Project");
+		expect(screen.queryByRole("button", { name: "topbar.recordScreen" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "topbar.changeLanguage" })).not.toBeInTheDocument();
+	});
+
+	it("renders undo and redo buttons wired to availability and action callbacks", () => {
+		const { onUndo, onRedo } = renderTopBar("Demo Project", { canUndo: true, canRedo: false });
+		const undoBtn = screen.getByRole("button", { name: "topbar.undo" });
+		const redoBtn = screen.getByRole("button", { name: "topbar.redo" });
+		expect(undoBtn).toBeEnabled();
+		expect(redoBtn).toBeDisabled();
+
+		fireEvent.click(undoBtn);
+		expect(onUndo).toHaveBeenCalledTimes(1);
+		expect(onRedo).not.toHaveBeenCalled();
+	});
+
+	it("opens settings when the settings button is clicked", () => {
+		const { onOpenSettings } = renderTopBar("Demo Project");
+		fireEvent.click(screen.getByRole("button", { name: "topbar.settings" }));
+		expect(onOpenSettings).toHaveBeenCalledTimes(1);
 	});
 });

@@ -93,7 +93,9 @@
 			"edit": "Düzenle",
 			"rec": "Kayıt"
 		},
-		"recordScreen": "Kaydet"
+		"recordScreen": "Kaydet",
+		"undo": "Geri al",
+		"redo": "Yinele"
 	},
 	"aspectRatio": {
 		"label": "En-boy oranı",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "Uyumlu GPU yok — işleme CPU üzerinde yapılıyor, bu yüzden oynatma daha yavaş.",
 		"exportWarning": "Uyumlu GPU yok: bu dışa aktarma CPU üzerinde çalışır ve normalden çok daha uzun sürer."
+	},
+	"settingsDialog": {
+		"title": "Ayarlar",
+		"general": "Genel",
+		"shortcuts": "Klavye Kısayolları",
+		"language": "Dil",
+		"languageDescription": "ZakiStudio görüntüleme dilini seçin.",
+		"previewPerformance": "Önizleme Performansı",
+		"previewPerformanceDescription": "Düzenleme sırasında akıcılık ve görsel ayrıntıyı dengeleyin.",
+		"previewModes": {
+			"quality": "Kalite",
+			"qualityDesc": "Akıcı 60 fps · tam önizleme efektleri",
+			"performance": "Performans",
+			"performanceDesc": "Akıcı 60 fps · azaltılmış önizleme efektleri",
+			"powerSaving": "Güç Tasarrufu",
+			"powerSavingDesc": "30 fps · azaltılmış önizleme efektleri"
+		}
 	}
 }

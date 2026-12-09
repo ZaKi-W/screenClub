@@ -93,7 +93,9 @@
 			"edit": "編集",
 			"rec": "録画"
 		},
-		"recordScreen": "録画"
+		"recordScreen": "録画",
+		"undo": "元に戻す",
+		"redo": "やり直す"
 	},
 	"aspectRatio": {
 		"label": "アスペクト比",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "対応 GPU がないため CPU で描画しています。再生が遅くなります。",
 		"exportWarning": "対応 GPU がありません。この書き出しは CPU で実行されるため、通常よりはるかに時間がかかります。"
+	},
+	"settingsDialog": {
+		"title": "設定",
+		"general": "一般",
+		"shortcuts": "キーボードショートカット",
+		"language": "表示言語",
+		"languageDescription": "ZakiStudio の表示言語を選択します。",
+		"previewPerformance": "プレビューパフォーマンス",
+		"previewPerformanceDescription": "編集時のフレームレートと表示品質のバランスを調整します。",
+		"previewModes": {
+			"quality": "高品質",
+			"qualityDesc": "滑らかな 60 fps · フルプレビュー装飾",
+			"performance": "パフォーマンス",
+			"performanceDesc": "滑らかな 60 fps · 軽量プレビュー装飾",
+			"powerSaving": "省電力",
+			"powerSavingDesc": "30 fps · 軽量プレビュー装飾"
+		}
 	}
 }
