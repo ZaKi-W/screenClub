@@ -16,7 +16,9 @@
 		"pressAnnotation": "A를 눌러 주석 추가",
 		"pressSpeed": "S를 눌러 속도 추가",
 		"pressCameraFullscreen": "C를 눌러 전체 화면 카메라 구간을 추가하세요",
-		"clickTilt3D": "클릭하여 3D 기울기 추가"
+		"clickTilt3D": "클릭하여 3D 기울기 추가",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "클릭하여 줌 추가 또는 모자이크 드롭"
 	},
 	"labels": {
 		"pan": "이동",
@@ -30,7 +32,11 @@
 		"imageItem": "이미지",
 		"emptyText": "빈 텍스트",
 		"cameraFullscreen": "전체 화면 카메라",
-		"cameraFullscreenItem": "전체 화면 카메라 {{index}}"
+		"cameraFullscreenItem": "전체 화면 카메라 {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "3D 틸트"
 	},
 	"emptyState": {
 		"noVideo": "불러온 비디오 없음",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "받아쓰기가 필요합니다",
 		"smartCutsNoAudio": "이 미디어에는 오디오가 없습니다",
 		"smartCutsNoSpeech": "음성이 감지되지 않음",
-		"smartCutsFailed": "받아쓰기에 실패했습니다 — 미디어에서 다시 시도하세요"
+		"smartCutsFailed": "받아쓰기에 실패했습니다 — 미디어에서 다시 시도하세요",
+		"stackEffectLanes": "효과 트랙 통합(자동 쌓기)",
+		"separateEffectLanes": "효과 유형별 트랙 분리",
+		"selectedCount": "{{count}}개 선택됨",
+		"deleteSelected": "삭제",
+		"clearSelection": "선택 해제",
+		"snapOn": "자석 스냅 켜짐 (N) — 드래그 중 Option/Alt를 눌러 일시 해제",
+		"snapOff": "자석 스냅 꺼짐 (N) — 클릭하여 켜기"
 	}
 }

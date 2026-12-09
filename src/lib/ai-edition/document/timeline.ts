@@ -16,7 +16,14 @@ import { createId } from "./ids";
  *  exist" has exactly one definition. `trim` is a source-time cut; the rest are pill-merged
  *  effects (zoom / speed / annotation / camera-fullscreen). Clips are removed via
  *  {@link removeClip}, not here — deleting a clip reflows the whole timeline. */
-export type RegionKind = "zoom" | "trim" | "annotation" | "speed" | "cameraFullscreen" | "tilt3d";
+export type RegionKind =
+	| "zoom"
+	| "trim"
+	| "annotation"
+	| "speed"
+	| "cameraFullscreen"
+	| "tilt3d"
+	| "mosaic";
 
 /** Length a clip is given before its media has been probed. Lives here, in the pure
  *  document layer, because that layer decides which clips are still waiting for a real
@@ -1031,6 +1038,14 @@ export function removeRegion(document: AxcutDocument, kind: RegionKind, id: stri
 				id,
 			);
 			return { ...document, legacyEditor: { ...legacy, tilt3DRegions: prev } };
+		}
+		case "mosaic": {
+			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = dropPillById(
+				(legacy.mosaicRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
+				id,
+			);
+			return { ...document, legacyEditor: { ...legacy, mosaicRegions: prev } };
 		}
 		default: {
 			// ponytail: exhaustive — TS errors here if a new RegionKind is added.

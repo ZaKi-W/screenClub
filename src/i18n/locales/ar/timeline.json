@@ -16,7 +16,9 @@
 		"pressAnnotation": "اضغط A لإضافة شرح",
 		"pressSpeed": "اضغط S لإضافة سرعة",
 		"pressCameraFullscreen": "اضغط C لإضافة مقطع كاميرا كاملة الشاشة",
-		"clickTilt3D": "انقر لإضافة إمالة ثلاثية الأبعاد"
+		"clickTilt3D": "انقر لإضافة إمالة ثلاثية الأبعاد",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "انقر لإضافة تكبير أو أسقط الفسيفساء هنا"
 	},
 	"labels": {
 		"pan": "تحريك",
@@ -30,7 +32,11 @@
 		"imageItem": "صورة",
 		"emptyText": "نص فارغ",
 		"cameraFullscreen": "كاميرا كاملة الشاشة",
-		"cameraFullscreenItem": "كاميرا كاملة الشاشة {{index}}"
+		"cameraFullscreenItem": "كاميرا كاملة الشاشة {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "إمالة ثلاثية الأبعاد"
 	},
 	"emptyState": {
 		"noVideo": "لم يتم تحميل أي فيديو",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "يتطلب نصًا منسوخًا",
 		"smartCutsNoAudio": "لا يحتوي هذا الملف على صوت",
 		"smartCutsNoSpeech": "لم يتم اكتشاف كلام",
-		"smartCutsFailed": "فشل النسخ — أعد المحاولة من قسم الوسائط"
+		"smartCutsFailed": "فشل النسخ — أعد المحاولة من قسم الوسائط",
+		"stackEffectLanes": "مسارات تأثيرات مدمجة (تكديس تلقائي)",
+		"separateEffectLanes": "فصل مسارات التأثيرات حسب النوع",
+		"selectedCount": "تم تحديد {{count}}",
+		"deleteSelected": "حذف",
+		"clearSelection": "مسح التحديد",
+		"snapOn": "المحاذاة المغناطيسية مفعّلة (N) — اضغط مع الاستمرار على Alt لتعطيلها مؤقتاً",
+		"snapOff": "المحاذاة المغناطيسية متوقفة (N) — انقر للتفعيل"
 	}
 }

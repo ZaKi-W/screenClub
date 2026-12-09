@@ -16,7 +16,9 @@
 		"pressAnnotation": "Нажмите A для добавления аннотации",
 		"pressSpeed": "Нажмите S для изменения скорости",
 		"pressCameraFullscreen": "Нажмите C, чтобы добавить сегмент камеры на весь экран",
-		"clickTilt3D": "Нажмите, чтобы добавить 3D-наклон"
+		"clickTilt3D": "Нажмите, чтобы добавить 3D-наклон",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "Нажмите, чтобы добавить масштаб, или перетащите мозаику"
 	},
 	"labels": {
 		"pan": "Панорамирование",
@@ -30,7 +32,11 @@
 		"imageItem": "Изображение",
 		"emptyText": "Пустой текст",
 		"cameraFullscreen": "Камера на весь экран",
-		"cameraFullscreenItem": "Камера на весь экран {{index}}"
+		"cameraFullscreenItem": "Камера на весь экран {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "3D-наклон"
 	},
 	"emptyState": {
 		"noVideo": "Видео не загружено",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "Нужна расшифровка",
 		"smartCutsNoAudio": "В этом медиафайле нет звука",
 		"smartCutsNoSpeech": "Речь не обнаружена",
-		"smartCutsFailed": "Не удалось расшифровать — повторите из раздела «Медиа»"
+		"smartCutsFailed": "Не удалось расшифровать — повторите из раздела «Медиа»",
+		"stackEffectLanes": "Компактные дорожки эффектов (автоукладка)",
+		"separateEffectLanes": "Разделить дорожки эффектов по типу",
+		"selectedCount": "Выбрано: {{count}}",
+		"deleteSelected": "Удалить",
+		"clearSelection": "Снять выделение",
+		"snapOn": "Прилипание включено (N) — удерживайте Alt для временного отключения",
+		"snapOff": "Прилипание выключено (N) — нажмите, чтобы включить"
 	}
 }

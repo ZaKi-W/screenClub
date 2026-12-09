@@ -355,5 +355,32 @@
 		"scale": "畫面放大",
 		"translateX": "水平位移 (X)",
 		"translateY": "垂直位移 (Y)"
+	},
+	"mosaic": {
+		"title": "馬賽克",
+		"description": "將下方樣式卡片拖入時間軸馬賽克軌道，或點擊新增到目前播放頭位置；可在預覽畫面中直接拖動位置與縮放大小。",
+		"dragHint": "拖入時間軸或點擊新增",
+		"addAtPlayhead": "在目前位置新增馬賽克",
+		"style": "樣式",
+		"styles": {
+			"pixelate": "像素馬賽克",
+			"blur": "高斯模糊",
+			"solid": "純色遮擋"
+		},
+		"shape": "形狀",
+		"shapes": {
+			"rectangle": "矩形",
+			"rounded": "圓角",
+			"ellipse": "圓形"
+		},
+		"blockSize": "馬賽克顆粒大小",
+		"blurRadius": "模糊強度",
+		"borderRadius": "圓角大小",
+		"color": "遮擋顏色",
+		"width": "寬度",
+		"height": "高度",
+		"positionX": "水平位置 X",
+		"positionY": "垂直位置 Y",
+		"followZoom": "跟隨縮放"
 	}
 }

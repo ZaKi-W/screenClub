@@ -8,6 +8,7 @@ import type {
 	AxcutZoomRegion,
 } from "@/lib/ai-edition/schema";
 import { useProjectStore } from "@/lib/ai-edition/store/projectStore";
+import type { MosaicRegion } from "@/lib/ai-edition/timeline/mosaic";
 import type { SpeedRegion } from "@/lib/ai-edition/timeline/speed";
 import type { Tilt3DRegion } from "@/lib/ai-edition/timeline/tilt3d";
 import { EditorEmptyState } from "./EditorEmptyState";
@@ -26,6 +27,14 @@ interface PreviewProps {
 	speedRegions?: SpeedRegion[];
 	cameraFullscreenRegions?: CameraFullscreenRegion[];
 	tilt3DRegions?: Tilt3DRegion[];
+	mosaicRegions?: MosaicRegion[];
+	selectedMosaicId?: string | null;
+	onSelectMosaic?: (id: string) => void;
+	onMosaicRectChange?: (
+		id: string,
+		patch: { x: number; y: number; width: number; height: number },
+	) => void;
+	onMosaicCommit?: () => void;
 	trimRanges?: AxcutTrimRange[];
 	selectedZoomRegionId?: string | null;
 	onZoomFocusChange?: (id: string, focus: ZoomFocus) => void;
@@ -64,6 +73,11 @@ export function Preview({
 	speedRegions,
 	cameraFullscreenRegions,
 	tilt3DRegions,
+	mosaicRegions,
+	selectedMosaicId,
+	onSelectMosaic,
+	onMosaicRectChange,
+	onMosaicCommit,
 	trimRanges,
 	selectedZoomRegionId,
 	onZoomFocusChange,
@@ -165,6 +179,11 @@ export function Preview({
 					speedRegions={speedRegions}
 					cameraFullscreenRegions={cameraFullscreenRegions}
 					tilt3DRegions={tilt3DRegions}
+					mosaicRegions={mosaicRegions}
+					selectedMosaicId={selectedMosaicId}
+					onSelectMosaic={onSelectMosaic}
+					onMosaicRectChange={onMosaicRectChange}
+					onMosaicCommit={onMosaicCommit}
 					trimRanges={trimRanges}
 					selectedZoomRegionId={selectedZoomRegionId}
 					onZoomFocusChange={onZoomFocusChange}

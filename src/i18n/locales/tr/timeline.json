@@ -16,7 +16,9 @@
 		"pressAnnotation": "Açıklama eklemek için A tuşuna basın",
 		"pressSpeed": "Hız eklemek için S tuşuna basın",
 		"pressCameraFullscreen": "Tam Ekran Kamera bölümü eklemek için C tuşuna basın",
-		"clickTilt3D": "3B eğim eklemek için tıklayın"
+		"clickTilt3D": "3B eğim eklemek için tıklayın",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "Yakınlaştırma eklemek için tıklayın veya mozaik bırakın"
 	},
 	"labels": {
 		"pan": "Kaydır",
@@ -30,7 +32,11 @@
 		"imageItem": "Görüntü",
 		"emptyText": "Boş metin",
 		"cameraFullscreen": "Tam Ekran Kamera",
-		"cameraFullscreenItem": "Tam Ekran Kamera {{index}}"
+		"cameraFullscreenItem": "Tam Ekran Kamera {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "3D Eğim"
 	},
 	"emptyState": {
 		"noVideo": "Video Yüklenmedi",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "Bir döküm gerekiyor",
 		"smartCutsNoAudio": "Bu medyada ses yok",
 		"smartCutsNoSpeech": "Konuşma algılanmadı",
-		"smartCutsFailed": "Metne dökme başarısız — Medya bölümünden yeniden deneyin"
+		"smartCutsFailed": "Metne dökme başarısız — Medya bölümünden yeniden deneyin",
+		"stackEffectLanes": "Kompakt efekt kanalları (otomatik istifleme)",
+		"separateEffectLanes": "Efekt kanallarını türe göre ayır",
+		"selectedCount": "{{count}} seçili",
+		"deleteSelected": "Sil",
+		"clearSelection": "Seçimi temizle",
+		"snapOn": "Manyetik yapışma açık (N) — geçici kapatmak için Alt tuşunu basılı tutun",
+		"snapOff": "Manyetik yapışma kapalı (N) — açmak için tıklayın"
 	}
 }

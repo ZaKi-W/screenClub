@@ -354,5 +354,32 @@
 		"scale": "画面放大",
 		"translateX": "水平位移 (X)",
 		"translateY": "垂直位移 (Y)"
+	},
+	"mosaic": {
+		"title": "马赛克",
+		"description": "将下方样式卡片拖入时间轴马赛克轨道，或点击添加到当前播放头位置；可在预览画面中直接拖动位置与缩放大小。",
+		"dragHint": "拖入时间轴或点击添加",
+		"addAtPlayhead": "在当前位置添加马赛克",
+		"style": "样式",
+		"styles": {
+			"pixelate": "像素马赛克",
+			"blur": "高斯模糊",
+			"solid": "纯色遮挡"
+		},
+		"shape": "形状",
+		"shapes": {
+			"rectangle": "矩形",
+			"rounded": "圆角",
+			"ellipse": "圆形"
+		},
+		"blockSize": "马赛克颗粒大小",
+		"blurRadius": "模糊强度",
+		"borderRadius": "圆角大小",
+		"color": "遮挡颜色",
+		"width": "宽度",
+		"height": "高度",
+		"positionX": "水平位置 X",
+		"positionY": "垂直位置 Y",
+		"followZoom": "跟随缩放"
 	}
 }

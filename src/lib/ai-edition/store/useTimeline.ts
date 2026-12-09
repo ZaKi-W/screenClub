@@ -22,6 +22,7 @@ import {
 } from "../document/timeline";
 import type { AxcutClipCropRegion, AxcutDocument } from "../schema";
 import { probeVideoDimensions, probeVideoDuration } from "../timeline/duration";
+import { type MosaicConfig, type MosaicRegion, normalizeMosaicConfig } from "../timeline/mosaic";
 import {
 	clampTilt3DAngles,
 	clampTilt3DScale,
@@ -450,6 +451,50 @@ export function useTimeline() {
 		[document, saveDocument],
 	);
 
+	const addMosaic = useCallback(
+		async (
+			durationSec = DEFAULT_NEW_REGION_SEC,
+			startSec = playheadSec(),
+			overrides?: Partial<MosaicConfig>,
+		) => {
+			if (!document) return null;
+			const timeMs = Math.round(finiteSec(startSec) * 1000);
+			const endMs = timeMs + Math.round(durationSec * 1000);
+			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = (legacy.mosaicRegions as MosaicRegion[]) ?? [];
+			const config = normalizeMosaicConfig(overrides);
+			const anchored = anchorRegionsWithDerivedMs(
+				[
+					{
+						id: createId("mosaic"),
+						startMs: timeMs,
+						endMs,
+						...config,
+					},
+				],
+				document.timeline.clips,
+				() => createId("mosaic"),
+			);
+			if (anchored.length === 0) return null;
+			const next: AxcutDocument = {
+				...document,
+				legacyEditor: {
+					...legacy,
+					mosaicRegions: [...prev, ...anchored],
+				},
+			};
+			await saveDocument(next);
+			const createdId = anchored[0]?.id ?? null;
+			if (createdId) {
+				setClipSelection(null);
+				setSelection({ kind: "mosaic", id: createdId });
+				setMultiSelection([{ kind: "mosaic", id: createdId }]);
+			}
+			return createdId;
+		},
+		[document, saveDocument],
+	);
+
 	// Like updateTrimRange but also re-attaches the trim to a (possibly different) CLIP —
 	// needed when a trim is dragged across a clip boundary, whether or not the landing clip
 	// is backed by another asset. Re-pointing `clipId` as well as `assetId` is what makes a
@@ -818,6 +863,85 @@ export function useTimeline() {
 		[patchTilt3DRegion],
 	);
 
+	const updateMosaicSpan = useCallback(
+		async (id: string, startMs: number, endMs: number) => {
+			if (!document) return;
+			const s = finiteMs(startMs);
+			const e = finiteMs(endMs);
+			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = ((legacy.mosaicRegions as unknown[]) ?? []) as MosaicRegion[];
+			const next: AxcutDocument = {
+				...document,
+				legacyEditor: {
+					...legacy,
+					mosaicRegions: replacePillSpan(
+						prev,
+						id,
+						Math.min(s, e),
+						Math.max(s, e),
+						document.timeline.clips,
+						() => createId("mosaic"),
+					),
+				},
+			};
+			await saveDocument(next);
+		},
+		[document, saveDocument],
+	);
+
+	const patchMosaicRegion = useCallback(
+		(doc: AxcutDocument, id: string, patch: Partial<MosaicConfig>): AxcutDocument => {
+			const legacy = (doc.legacyEditor as Record<string, unknown>) ?? {};
+			const prev = ((legacy.mosaicRegions as unknown[]) ?? []) as MosaicRegion[];
+			const target = prev.find((r) => r.id === id);
+			if (!target) return doc;
+			const merged = normalizeMosaicConfig({
+				x: patch.x ?? target.x,
+				y: patch.y ?? target.y,
+				width: patch.width ?? target.width,
+				height: patch.height ?? target.height,
+				style: patch.style ?? target.style,
+				shape: patch.shape ?? target.shape,
+				intensity: patch.intensity ?? target.intensity,
+				borderRadius: patch.borderRadius ?? target.borderRadius,
+				color: patch.color ?? target.color,
+				followZoom: patch.followZoom ?? target.followZoom,
+			});
+			return {
+				...doc,
+				legacyEditor: {
+					...legacy,
+					mosaicRegions: patchPillById(prev, id, merged),
+				},
+			};
+		},
+		[],
+	);
+
+	const updateMosaic = useCallback(
+		async (id: string, patch: Partial<MosaicConfig>) => {
+			if (!document) return;
+			await saveDocument(patchMosaicRegion(document, id, patch));
+		},
+		[document, patchMosaicRegion, saveDocument],
+	);
+
+	const updateMosaicLive = useCallback(
+		(id: string, patch: Partial<MosaicConfig>) => {
+			const current = useProjectStore.getState().document;
+			if (!current) return;
+			useProjectStore.getState().setDocumentLive(patchMosaicRegion(current, id, patch));
+		},
+		[patchMosaicRegion],
+	);
+
+	const commitMosaic = useCallback(async () => {
+		const current = useProjectStore.getState().document;
+		if (!current) return;
+		useProjectStore.getState().commitLiveDocumentHistory();
+		await saveDocument(current);
+	}, [saveDocument]);
+
 	const commitTilt3D = useCallback(async () => {
 		const store = useProjectStore.getState();
 		store.commitLiveDocumentHistory();
@@ -874,6 +998,7 @@ export function useTimeline() {
 				handles.filter((h) => h.kind === "cameraFullscreen").map((h) => h.id),
 			);
 			const tilt3DIds = new Set(handles.filter((h) => h.kind === "tilt3d").map((h) => h.id));
+			const mosaicIds = new Set(handles.filter((h) => h.kind === "mosaic").map((h) => h.id));
 			const legacy = (document.legacyEditor as Record<string, unknown>) ?? {};
 			const prevSpeed = dropPillsByIds(
 				(legacy.speedRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
@@ -887,6 +1012,10 @@ export function useTimeline() {
 			const prevTilt3D = dropPillsByIds(
 				(legacy.tilt3DRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
 				tilt3DIds,
+			);
+			const prevMosaic = dropPillsByIds(
+				(legacy.mosaicRegions as Array<{ id: string; startMs: number; endMs: number }>) ?? [],
+				mosaicIds,
 			);
 			const next: AxcutDocument = {
 				...document,
@@ -904,12 +1033,16 @@ export function useTimeline() {
 					),
 				},
 				legacyEditor:
-					speedIds.size > 0 || cameraFullscreenIds.size > 0 || tilt3DIds.size > 0
+					speedIds.size > 0 ||
+					cameraFullscreenIds.size > 0 ||
+					tilt3DIds.size > 0 ||
+					mosaicIds.size > 0
 						? {
 								...legacy,
 								speedRegions: prevSpeed,
 								cameraFullscreenRegions: prevCameraFullscreen,
 								tilt3DRegions: prevTilt3D,
+								mosaicRegions: prevMosaic,
 							}
 						: document.legacyEditor,
 			};
@@ -944,6 +1077,37 @@ export function useTimeline() {
 		},
 		[],
 	);
+
+	const selectRegions = useCallback((handles: RegionHandle[], opts?: { additive?: boolean }) => {
+		setClipSelection(null);
+		if (opts?.additive) {
+			setMultiSelection((prev) => {
+				const seen = new Set(prev.map((h) => `${h.kind}:${h.id}`));
+				const merged = [...prev];
+				for (const handle of handles) {
+					const key = `${handle.kind}:${handle.id}`;
+					if (!seen.has(key)) {
+						seen.add(key);
+						merged.push(handle);
+					}
+				}
+				setSelection(merged.length > 0 ? merged[merged.length - 1] : null);
+				return merged;
+			});
+			return;
+		}
+		const seen = new Set<string>();
+		const deduped: RegionHandle[] = [];
+		for (const handle of handles) {
+			const key = `${handle.kind}:${handle.id}`;
+			if (!seen.has(key)) {
+				seen.add(key);
+				deduped.push(handle);
+			}
+		}
+		setMultiSelection(deduped);
+		setSelection(deduped.length > 0 ? deduped[deduped.length - 1] : null);
+	}, []);
 
 	const clearSelection = useCallback(() => {
 		setSelection(null);
@@ -1193,6 +1357,11 @@ export function useTimeline() {
 				?.tilt3DRegions as Tilt3DRegion[]) ?? [])
 		: [];
 
+	const mosaicRegions = hasDoc
+		? (((document.legacyEditor as Record<string, unknown> | null)
+				?.mosaicRegions as MosaicRegion[]) ?? [])
+		: [];
+
 	return {
 		zoomRegions: document?.zoomRanges ?? [],
 		trimRanges: document?.timeline.trimRanges ?? [],
@@ -1200,6 +1369,7 @@ export function useTimeline() {
 		speedRegions,
 		cameraFullscreenRegions,
 		tilt3DRegions,
+		mosaicRegions,
 		clips: document?.timeline.clips ?? [],
 		assets: document?.assets ?? [],
 		hasDoc,
@@ -1213,9 +1383,11 @@ export function useTimeline() {
 		addSpeed,
 		addCameraFullscreen,
 		addTilt3D,
+		addMosaic,
 		removeRegion,
 		removeRegions,
 		selectRegion,
+		selectRegions,
 		clearSelection,
 		updateClipSourceRange,
 		updateClipCrop,
@@ -1243,6 +1415,10 @@ export function useTimeline() {
 		updateTilt3D,
 		updateTilt3DLive,
 		commitTilt3D,
+		updateMosaicSpan,
+		updateMosaic,
+		updateMosaicLive,
+		commitMosaic,
 		// T19 — drives the preview video during trim-edge resize.
 		setCurrentTime: useProjectStore((s) => s.setCurrentTime),
 	};

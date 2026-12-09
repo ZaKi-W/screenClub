@@ -24,6 +24,7 @@ import {
 import { useUndoRedoShortcuts } from "@/lib/ai-edition/store/undo";
 import { useSequentialTimelineOps } from "@/lib/ai-edition/store/useSequentialTimelineOps";
 import { useTimeline } from "@/lib/ai-edition/store/useTimeline";
+import { locateVirtualPosition } from "@/lib/ai-edition/timeline/virtual-preview";
 import { TRANSCRIPTION_FEATURE_ENABLED } from "@/lib/featureFlags";
 import { matchesShortcut } from "@/lib/shortcuts";
 import { nativeBridgeClient } from "@/native";
@@ -102,6 +103,16 @@ function AutoTranscriptionRuntime() {
 	return null;
 }
 
+const DEFAULT_TIMELINE_HEIGHT_PX = 248;
+const MIN_TIMELINE_HEIGHT_PX = 180;
+const TIMELINE_HEIGHT_STORAGE_KEY = "os-editor-timeline-height";
+
+function readStoredTimelineHeight(): number {
+	const raw = Number(localStorage.getItem(TIMELINE_HEIGHT_STORAGE_KEY));
+	if (!Number.isFinite(raw) || raw < MIN_TIMELINE_HEIGHT_PX) return DEFAULT_TIMELINE_HEIGHT_PX;
+	return Math.min(520, Math.round(raw));
+}
+
 export function NewEditorShell() {
 	const te = useScopedT("editor");
 	const document = useProjectStore((s) => s.document);
@@ -129,6 +140,7 @@ export function NewEditorShell() {
 	const [chatWidthPx, setChatWidthPx] = useState(
 		() => Number(localStorage.getItem("os-editor-chat-width")) || 392,
 	);
+	const [timelineHeightPx, setTimelineHeightPx] = useState<number>(readStoredTimelineHeight);
 	const [inspectorOpen, setInspectorOpen] = useState(true);
 	const [facet, setFacet] = useState<Facet>("effects");
 	const [openProjectOpen, setOpenProjectOpen] = useState(false);
@@ -418,6 +430,21 @@ export function NewEditorShell() {
 		[setCurrentTime],
 	);
 
+	// Clicking or scrubbing the timeline always pauses playback first so the
+	// playhead stays anchored at the chosen timestamp instead of continuing on.
+	const handleTimelineSeek = useCallback(
+		(timeSec: number) => {
+			if (videoElement && !videoElement.paused) {
+				videoElement.pause();
+			}
+			if (useProjectStore.getState().playing) {
+				setPlaying(false);
+			}
+			handleSeek(timeSec);
+		},
+		[videoElement, setPlaying, handleSeek],
+	);
+
 	const handleTimeChange = useCallback(
 		(timeSec: number) => {
 			setCurrentTime(timeSec);
@@ -478,6 +505,20 @@ export function NewEditorShell() {
 	const togglePlay = useCallback(() => {
 		if (!videoElement) return;
 		if (videoElement.paused) {
+			// Anchor Chromium's media element back to the exact paused playhead position
+			// right before resuming. On macOS Electron/Chromium, calling `video.play()`
+			// directly after `video.pause()` can skip ~150–250ms forward because the
+			// audio/video renderer resumes from its pre-buffered position rather than
+			// the displayed paused frame. Assigning `currentTime` unconditionally flushes
+			// the pipeline so playback continues seamlessly from the pause point.
+			if (!videoElement.ended) {
+				const playhead = useProjectStore.getState().currentTimeSec;
+				const position = locateVirtualPosition(clipsForEndedRef.current, playhead);
+				const targetSourceTimeSec = position ? position.sourceTimeSec : playhead;
+				if (Number.isFinite(targetSourceTimeSec)) {
+					videoElement.currentTime = targetSourceTimeSec;
+				}
+			}
 			// Same catch as VirtualPreview's: `play()` rejects on the autoplay policy
 			// or when a new load interrupts it, and the store's `playing` flag is
 			// driven by the element's own play/pause listeners above — so a rejection
@@ -777,13 +818,15 @@ export function NewEditorShell() {
 				annotations: [...doc.annotations, ...anchored] as typeof doc.annotations,
 			});
 		} else {
-			// speed, cameraFullscreen and tilt3d are all plain spans on legacyEditor.
+			// speed, cameraFullscreen, tilt3d and mosaic are all plain spans on legacyEditor.
 			const key =
 				snapshot.kind === "speed"
 					? "speedRegions"
 					: snapshot.kind === "tilt3d"
 						? "tilt3DRegions"
-						: "cameraFullscreenRegions";
+						: snapshot.kind === "mosaic"
+							? "mosaicRegions"
+							: "cameraFullscreenRegions";
 			const legacy = (doc.legacyEditor as Record<string, unknown>) ?? {};
 			const prev = (legacy[key] as unknown[]) ?? [];
 			await saveDocument({
@@ -832,7 +875,9 @@ export function NewEditorShell() {
 						? tl.speedRegions
 						: sel.kind === "tilt3d"
 							? tl.tilt3DRegions
-							: tl.cameraFullscreenRegions;
+							: sel.kind === "mosaic"
+								? tl.mosaicRegions
+								: tl.cameraFullscreenRegions;
 		const region = (source as Array<{ id: string }>).find((r) => r.id === sel.id);
 		if (!region) return;
 		copyRegion({ kind: sel.kind, region: region as unknown as Record<string, unknown> });
@@ -1020,8 +1065,42 @@ export function NewEditorShell() {
 	]);
 
 	const showTimeline = mode !== "rec";
-	const timelineRow = mode === "media" ? "188px" : "268px";
+	const timelineRow = mode === "media" ? "188px" : `${timelineHeightPx}px`;
 	const bodyColumns = mode === "edit" && chatOpen ? `${chatWidthPx}px 1fr` : "1fr";
+
+	// Drag the top edge of the timeline footer to resize it vertically; double-click
+	// resets to the default height. Persisted alongside the chat column width.
+	const startTimelineResize = useCallback(
+		(e: React.PointerEvent) => {
+			e.preventDefault();
+			const startY = e.clientY;
+			const startHeight = timelineHeightPx;
+			const maxHeight = Math.max(320, Math.round(window.innerHeight * 0.48));
+			let latest = startHeight;
+			const move = (ev: PointerEvent) => {
+				latest = Math.round(
+					Math.min(
+						maxHeight,
+						Math.max(MIN_TIMELINE_HEIGHT_PX, startHeight - (ev.clientY - startY)),
+					),
+				);
+				setTimelineHeightPx(latest);
+			};
+			const up = () => {
+				window.removeEventListener("pointermove", move);
+				window.removeEventListener("pointerup", up);
+				localStorage.setItem(TIMELINE_HEIGHT_STORAGE_KEY, String(latest));
+			};
+			window.addEventListener("pointermove", move);
+			window.addEventListener("pointerup", up);
+		},
+		[timelineHeightPx],
+	);
+
+	const resetTimelineHeight = useCallback(() => {
+		setTimelineHeightPx(DEFAULT_TIMELINE_HEIGHT_PX);
+		localStorage.setItem(TIMELINE_HEIGHT_STORAGE_KEY, String(DEFAULT_TIMELINE_HEIGHT_PX));
+	}, []);
 
 	// Drag the chat/stage divider to resize the agent column. Pointer-driven
 	// like V4Timeline's pill/nav/clip drags, and persisted as a UI preference.
@@ -1160,6 +1239,16 @@ export function NewEditorShell() {
 									speedRegions={tl.speedRegions}
 									cameraFullscreenRegions={tl.cameraFullscreenRegions}
 									tilt3DRegions={tl.tilt3DRegions}
+									mosaicRegions={tl.mosaicRegions}
+									selectedMosaicId={tl.selection?.kind === "mosaic" ? tl.selection.id : null}
+									onSelectMosaic={(id) => {
+										tl.selectRegion("mosaic", id);
+										setInspectorOpen(true);
+									}}
+									onMosaicRectChange={(id, patch) => {
+										tl.updateMosaicLive(id, patch);
+									}}
+									onMosaicCommit={() => void tl.commitMosaic()}
 									trimRanges={tl.trimRanges}
 									selectedZoomRegionId={tl.selection?.kind === "zoom" ? tl.selection.id : null}
 									onZoomFocusChange={tl.updateZoomFocusLive}
@@ -1223,9 +1312,20 @@ export function NewEditorShell() {
 						borderTop: "1px solid var(--border)",
 					}}
 				>
+					{mode === "edit" ? (
+						<div
+							className={v4.timelineResizeHandle}
+							role="separator"
+							aria-orientation="horizontal"
+							aria-label={te("shell.resizeTimeline")}
+							title={te("shell.resizeTimeline")}
+							onPointerDown={startTimelineResize}
+							onDoubleClick={resetTimelineHeight}
+						/>
+					) : null}
 					<V4Timeline
 						tl={tl}
-						setCurrentTime={handleSeek}
+						setCurrentTime={handleTimelineSeek}
 						variant={mode === "media" ? "media" : "edit"}
 						onDropAsset={handleDropAsset}
 						videoSources={videoSources}

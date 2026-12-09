@@ -16,7 +16,9 @@
 		"pressAnnotation": "按 A 新增標註",
 		"pressSpeed": "按 S 新增速度",
 		"pressCameraFullscreen": "按 C 新增一個全螢幕攝影機片段",
-		"clickTilt3D": "點擊新增 3D 傾斜"
+		"clickTilt3D": "點擊新增 3D 傾斜",
+		"clickMosaic": "點擊或拖入此處新增馬賽克",
+		"clickEffects": "點擊新增縮放，或拖入馬賽克"
 	},
 	"labels": {
 		"pan": "平移",
@@ -30,7 +32,11 @@
 		"imageItem": "圖片",
 		"emptyText": "空文字",
 		"cameraFullscreen": "全螢幕攝影機",
-		"cameraFullscreenItem": "全螢幕攝影機 {{index}}"
+		"cameraFullscreenItem": "全螢幕攝影機 {{index}}",
+		"mosaicPixelate": "馬賽克",
+		"mosaicBlur": "模糊",
+		"mosaicSolid": "遮擋",
+		"tilt3D": "3D 傾斜"
 	},
 	"emptyState": {
 		"noVideo": "未載入影片",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "需要轉錄文字",
 		"smartCutsNoAudio": "此媒體沒有音訊",
 		"smartCutsNoSpeech": "未偵測到語音",
-		"smartCutsFailed": "轉錄失敗 — 請在「媒體」中重試"
+		"smartCutsFailed": "轉錄失敗 — 請在「媒體」中重試",
+		"stackEffectLanes": "合併特效軌（自動堆疊）",
+		"separateEffectLanes": "依類型分軌顯示特效",
+		"selectedCount": "已選 {{count}} 項",
+		"deleteSelected": "刪除",
+		"clearSelection": "取消選取",
+		"snapOn": "磁吸已開啟 (N) — 拖動時按住 Option/Alt 可暫時關閉",
+		"snapOff": "磁吸已關閉 (N) — 點擊開啟"
 	}
 }
