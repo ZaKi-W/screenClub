@@ -19,6 +19,7 @@ import {
 	MousePointerClick,
 	Palette,
 	RotateCcw,
+	Scissors,
 	Sliders,
 	Spline,
 	Trash2,
@@ -44,6 +45,7 @@ import { useShallow } from "zustand/react/shallow";
 import defaultCursorPreviewUrl from "@/assets/cursors/Cursor=Default.svg";
 import GradientEditor, { type GradientEditorState } from "@/components/ui/gradient-editor";
 import { useScopedT } from "@/contexts/I18nContext";
+import { replaceTranscriptWordsText } from "@/lib/ai-edition/document/transcriptEdit";
 import type {
 	AxcutAsset,
 	AxcutClip,
@@ -904,23 +906,174 @@ const TranscriptClipBlock = memo(function TranscriptClipBlock({
 		event.preventDefault();
 	}, []);
 
+	const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+	const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+	const [editDraft, setEditDraft] = useState("");
+	const editOriginDocRef = useRef<ReturnType<typeof useProjectStore.getState>["document"]>(null);
+
+	useEffect(() => {
+		return useProjectStore.subscribe((state, prev) => {
+			if (state.playing && !prev.playing) {
+				setSelectedGroupId(null);
+			}
+		});
+	}, []);
+
+	type TranscriptCardGroup =
+		| { kind: "silence"; id: string; cw: ClipWord }
+		| {
+				kind: "speech";
+				id: string;
+				words: ClipWord[];
+				startSec: number;
+				endSec: number;
+				allRemoved: boolean;
+				trimIds: string[];
+		  };
+
+	const cardGroups = useMemo((): TranscriptCardGroup[] => {
+		const groups: TranscriptCardGroup[] = [];
+		let buffer: ClipWord[] = [];
+		const flushBuffer = () => {
+			if (buffer.length === 0) return;
+			const startSec = Math.min(...buffer.map((w) => w.word.startSec));
+			const endSec = Math.max(...buffer.map((w) => w.word.endSec));
+			const trimIds = Array.from(
+				new Set(buffer.map((w) => w.trimId).filter((id): id is string => Boolean(id))),
+			);
+			groups.push({
+				kind: "speech",
+				id: buffer[0].id,
+				words: buffer,
+				startSec,
+				endSec,
+				allRemoved: buffer.every((w) => !w.kept),
+				trimIds,
+			});
+			buffer = [];
+		};
+		for (const cw of words) {
+			if (isSilenceWord(cw.word)) {
+				flushBuffer();
+				groups.push({ kind: "silence", id: cw.id, cw });
+			} else {
+				const prev = buffer[buffer.length - 1];
+				const gap = prev ? cw.word.startSec - prev.word.endSec : 0;
+				const spanSoFar = buffer.length > 0 ? cw.word.endSec - buffer[0].word.startSec : 0;
+				const endsSentence = prev ? /[。！？.!?]$/.test(prev.word.text.trim()) : false;
+				if (
+					buffer.length > 0 &&
+					(endsSentence || gap >= 0.45 || spanSoFar >= 5 || buffer.length >= 16)
+				) {
+					flushBuffer();
+				}
+				buffer.push(cw);
+			}
+		}
+		flushBuffer();
+		return groups;
+	}, [words]);
+
+	useEffect(() => {
+		if (!selectedGroupId || editingGroupId) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Backspace" && event.key !== "Delete") return;
+			if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+				return;
+			}
+			const group = cardGroups.find((g) => g.id === selectedGroupId);
+			if (!group) return;
+			event.preventDefault();
+			if (group.kind === "silence") {
+				if (group.cw.kept) {
+					onAddTrimRange(
+						trimTarget,
+						group.cw.word.startSec,
+						group.cw.word.endSec,
+						`Skip silence ${formatMs(group.cw.word.startSec * 1000)}-${formatMs(group.cw.word.endSec * 1000)}.`,
+					);
+				}
+				return;
+			}
+			if (!group.allRemoved) {
+				skipWordRange(group.words);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [selectedGroupId, editingGroupId, cardGroups, onAddTrimRange, trimTarget, skipWordRange]);
+
+	const highlightAndSeekSpan = useCallback(
+		(groupId: string, sourceStartSec: number, sourceEndSec: number, isSilence = false) => {
+			const tlStart = clip.timelineStartSec + (sourceStartSec - clip.sourceStartSec);
+			const tlEnd = clip.timelineStartSec + (sourceEndSec - clip.sourceStartSec);
+			setSelectedGroupId(groupId);
+			useProjectStore.getState().setHighlightedSpan({
+				startSec: Math.max(0, tlStart),
+				endSec: Math.max(tlStart + 0.05, tlEnd),
+			});
+			// Step slightly inside a silence span so the playhead doesn't sit on the
+			// previous word's inclusive `endSec` boundary and light up the card above.
+			const seekSec = isSilence && tlEnd - tlStart > 0.02 ? tlStart + 0.01 : Math.max(0, tlStart);
+			onSeek(Math.max(0, seekSec));
+		},
+		[clip.timelineStartSec, clip.sourceStartSec, onSeek],
+	);
+
+	const startEditingGroup = useCallback(
+		(group: Extract<TranscriptCardGroup, { kind: "speech" }>) => {
+			if (busy) return;
+			const currentDoc = useProjectStore.getState().document;
+			editOriginDocRef.current = currentDoc;
+			const rawText = group.words.map((w) => w.word.text).join(" ");
+			setEditDraft(rawText);
+			setEditingGroupId(group.id);
+			highlightAndSeekSpan(group.id, group.startSec, group.endSec);
+		},
+		[busy, highlightAndSeekSpan],
+	);
+
+	const applyDraftLive = useCallback(
+		(group: Extract<TranscriptCardGroup, { kind: "speech" }>, nextText: string) => {
+			setEditDraft(nextText);
+			const store = useProjectStore.getState();
+			if (!store.document) return;
+			const wordIds = group.words.map((w) => w.word.id);
+			const updated = replaceTranscriptWordsText(store.document, clip.assetId, wordIds, nextText);
+			store.setDocumentLive(updated);
+		},
+		[clip.assetId],
+	);
+
+	const commitEditing = useCallback(async () => {
+		setEditingGroupId(null);
+		editOriginDocRef.current = null;
+		const store = useProjectStore.getState();
+		store.commitLiveDocumentHistory();
+		if (store.document) {
+			await store.saveDocument(store.document);
+		}
+	}, []);
+
+	const cancelEditing = useCallback(() => {
+		setEditingGroupId(null);
+		const origin = editOriginDocRef.current;
+		editOriginDocRef.current = null;
+		if (origin) {
+			useProjectStore.getState().setDocumentLive(origin);
+		}
+	}, []);
+
 	const handlePointerUp = useCallback(
 		(event: ReactPointerEvent<HTMLDivElement>) => {
 			if (event.button !== 0) return;
-			// a click on the trim-pill button (bin) bubbles up here
-			// before the button's onClick fires. Skip those — the bin's own
-			// handler is responsible for restoring the skip range.
-			if (event.target instanceof Element && event.target.closest("button")) return;
+			if (event.target instanceof Element && event.target.closest("button, textarea, input"))
+				return;
 			const editor = editorRef.current;
 			if (!editor) return;
 			const selection = globalThis.getSelection();
-			if (selection && !selection.isCollapsed) return; // user is selecting text — let them
+			if (selection && !selection.isCollapsed) return;
 
-			// clicks land on the deepest element under the cursor,
-			// which is usually the text node inside a word span. Text nodes
-			// don't have `closest`, and a non-filler word's text is rendered
-			// as a bare text node (no inner span). Walk up to an Element
-			// first, then look for the enclosing word span.
 			const targetEl =
 				event.target instanceof Element
 					? event.target
@@ -932,16 +1085,23 @@ const TranscriptClipBlock = memo(function TranscriptClipBlock({
 			if (!wordEl?.dataset.wordId) return;
 			const cw = words.find((w) => w.id === wordEl.dataset.wordId);
 			if (!cw) return;
-			// `onSeek` takes RAW TIMELINE seconds (its other callers pass `timelineStartSec`;
-			// `handleSeek` forwards `isSource: false`), but a word's times are the ASSET's
-			// source seconds. Shift by this clip's offset — a raw clip is identity between
-			// source and raw time apart from where it sits on the ruler. Passing the source
-			// value straight through sent every click in a clip that doesn't start at ruler 0
-			// backwards into whichever clip covers that raw moment; it only looked right on a
-			// single clip at the head of the timeline, where the two coordinates coincide.
+			const parentGroup = cardGroups.find(
+				(g) =>
+					(g.kind === "silence" && g.cw.id === cw.id) ||
+					(g.kind === "speech" && g.words.some((w) => w.id === cw.id)),
+			);
+			if (parentGroup?.kind === "speech") {
+				const tlStart = clip.timelineStartSec + (parentGroup.startSec - clip.sourceStartSec);
+				const tlEnd = clip.timelineStartSec + (parentGroup.endSec - clip.sourceStartSec);
+				setSelectedGroupId(parentGroup.id);
+				useProjectStore.getState().setHighlightedSpan({
+					startSec: Math.max(0, tlStart),
+					endSec: Math.max(tlStart + 0.05, tlEnd),
+				});
+			}
 			onSeek(clip.timelineStartSec + (cw.word.startSec - clip.sourceStartSec));
 		},
-		[onSeek, words, clip.timelineStartSec, clip.sourceStartSec],
+		[onSeek, words, cardGroups, clip.timelineStartSec, clip.sourceStartSec],
 	);
 
 	return (
@@ -1034,47 +1194,287 @@ const TranscriptClipBlock = memo(function TranscriptClipBlock({
 			) : (
 				<div
 					ref={editorRef}
-					role="textbox"
-					tabIndex={0}
-					contentEditable={!busy}
-					aria-busy={busy}
-					aria-readonly={busy}
-					suppressContentEditableWarning
-					spellCheck={false}
-					aria-label={ts("transcript.editorAria", { filename })}
-					aria-multiline="true"
-					onBeforeInput={handleBeforeInput}
-					onKeyDown={handleKeyDown}
-					onPaste={handlePaste}
 					onPointerUp={handlePointerUp}
 					style={{
-						padding: "4px 4px",
-						font: "400 13px/1.65 var(--font-body)",
+						display: "flex",
+						flexDirection: "column",
+						gap: 8,
+						padding: "4px 2px",
+						font: "400 13px/1.6 var(--font-body)",
 						color: "var(--fg)",
-						textWrap: "pretty",
-						// Read-only while its transcript is being regenerated: the cursor
-						// and the wash are what stop it from reading as an editor that
-						// ignores you (see the `busy` note on TranscriptPane).
-						cursor: busy ? "progress" : "text",
+						cursor: busy ? "progress" : "default",
 						opacity: busy ? 0.6 : 1,
 						outline: "none",
-						// no overflow on the per-clip editor — the
-						// parent paneBody (already overflow-y: auto) is the
-						// single scroll container for the whole transcript.
-						// Scrolling within the editor would create a nested
-						// scrollbar that breaks the cue auto-scroll UX.
 					}}
 				>
-					{words.map((cw) => (
-						<TranscriptWord
-							key={cw.id}
-							cw={cw}
-							isCue={cw.id === cueWordId}
-							target={trimTarget}
-							onRestore={removeTrimRun}
-							onAddTrimRange={onAddTrimRange}
-						/>
-					))}
+					{cardGroups.map((group) => {
+						if (group.kind === "silence") {
+							const cw = group.cw;
+							const removed = !cw.kept;
+							const duration = (cw.word.endSec - cw.word.startSec).toFixed(1);
+							const label = ts("transcript.silence", { duration });
+							const isSelected = selectedGroupId === group.id;
+							return (
+								<div
+									key={group.id}
+									contentEditable={false}
+									onClick={() =>
+										highlightAndSeekSpan(group.id, cw.word.startSec, cw.word.endSec, true)
+									}
+									style={{
+										display: "flex",
+										alignItems: "center",
+										justifyContent: "space-between",
+										gap: 8,
+										padding: "5px 10px",
+										borderRadius: 8,
+										border: removed
+											? "1px solid rgba(239, 68, 68, 0.35)"
+											: isSelected
+												? "1px solid var(--accent)"
+												: "1px dashed var(--border)",
+										background: removed
+											? "rgba(239, 68, 68, 0.08)"
+											: isSelected
+												? "rgba(39, 224, 193, 0.07)"
+												: "rgba(255, 255, 255, 0.02)",
+										cursor: "pointer",
+										transition: "border-color 0.15s ease, background 0.15s ease",
+									}}
+								>
+									<span
+										data-word-id={cw.id}
+										data-silence="true"
+										style={{
+											font: "500 11px/1.4 var(--font-mono)",
+											color: removed ? "var(--danger)" : "var(--muted)",
+											textDecoration: removed ? "line-through" : "none",
+										}}
+									>
+										{label}
+									</span>
+									<button
+										type="button"
+										title={
+											removed
+												? ts("transcript.restoreSilence", { duration })
+												: ts("transcript.trimSilence", { duration })
+										}
+										aria-label={
+											removed
+												? ts("transcript.restoreSilence", { duration })
+												: ts("transcript.trimSilence", { duration })
+										}
+										onClick={(e) => {
+											e.stopPropagation();
+											if (removed) {
+												removeTrimRun({
+													trimId: cw.trimId ?? "",
+													assetId: clip.assetId,
+													startWordIndex: 0,
+													endWordIndex: 0,
+													durationSec: 0,
+												});
+											} else {
+												onAddTrimRange(
+													trimTarget,
+													cw.word.startSec,
+													cw.word.endSec,
+													`Skip silence ${formatMs(cw.word.startSec * 1000)}-${formatMs(cw.word.endSec * 1000)}.`,
+												);
+											}
+										}}
+										style={{
+											display: "inline-flex",
+											alignItems: "center",
+											gap: 4,
+											height: 22,
+											padding: "0 8px",
+											borderRadius: 6,
+											border: "1px solid var(--border)",
+											background: "var(--surface-2)",
+											color: removed ? "var(--accent)" : "var(--muted)",
+											font: "500 11px/1 var(--font-body)",
+											cursor: "pointer",
+										}}
+									>
+										{removed ? <RotateCcw size={11} /> : <Scissors size={11} />}
+									</button>
+								</div>
+							);
+						}
+
+						const isEditing = editingGroupId === group.id;
+						const isSelected = selectedGroupId === group.id;
+						const hasCue = group.words.some((w) => w.id === cueWordId);
+						const isCardHighlighted = isSelected || (selectedGroupId === null && hasCue);
+						const tlStartMs =
+							(clip.timelineStartSec + (group.startSec - clip.sourceStartSec)) * 1000;
+						const tlEndMs = (clip.timelineStartSec + (group.endSec - clip.sourceStartSec)) * 1000;
+						return (
+							<div
+								key={group.id}
+								onClick={() => {
+									if (!isEditing) highlightAndSeekSpan(group.id, group.startSec, group.endSec);
+								}}
+								onDoubleClick={(e) => {
+									e.stopPropagation();
+									if (!group.allRemoved && !isEditing) startEditingGroup(group);
+								}}
+								style={{
+									display: "flex",
+									flexDirection: "column",
+									gap: 6,
+									padding: "9px 11px",
+									borderRadius: 10,
+									border: group.allRemoved
+										? "1px solid rgba(239, 68, 68, 0.35)"
+										: isCardHighlighted
+											? "1px solid var(--accent)"
+											: "1px solid var(--border-soft)",
+									background: group.allRemoved
+										? "rgba(239, 68, 68, 0.06)"
+										: isCardHighlighted
+											? "rgba(39, 224, 193, 0.08)"
+											: "var(--surface-1)",
+									opacity: group.allRemoved ? 0.72 : 1,
+									cursor: isEditing ? "default" : "pointer",
+									userSelect: isEditing ? "text" : "none",
+									transition: "border-color 0.15s ease, background 0.15s ease",
+								}}
+							>
+								<div
+									contentEditable={false}
+									style={{
+										display: "flex",
+										alignItems: "center",
+										justifyContent: "space-between",
+										gap: 6,
+									}}
+								>
+									<span
+										style={{
+											font: "500 11px/1 var(--font-mono)",
+											color: isCardHighlighted ? "var(--accent)" : "var(--muted)",
+										}}
+									>
+										{formatMs(Math.max(0, tlStartMs))} – {formatMs(Math.max(0, tlEndMs))}
+									</span>
+									<div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+										<button
+											type="button"
+											title={group.allRemoved ? "Restore segment" : "Cut segment"}
+											aria-label={group.allRemoved ? "Restore segment" : "Cut segment"}
+											onClick={(e) => {
+												e.stopPropagation();
+												if (group.allRemoved) {
+													for (const tid of group.trimIds) {
+														onRemoveTrimRange(tid);
+													}
+												} else {
+													skipWordRange(group.words);
+												}
+											}}
+											style={{
+												width: 24,
+												height: 24,
+												display: "grid",
+												placeItems: "center",
+												borderRadius: 6,
+												border: "1px solid var(--border-soft)",
+												background: group.allRemoved ? "var(--accent-soft)" : "var(--surface-2)",
+												color: group.allRemoved ? "var(--accent)" : "var(--danger)",
+												cursor: "pointer",
+											}}
+										>
+											{group.allRemoved ? <RotateCcw size={12} /> : <Trash2 size={12} />}
+										</button>
+									</div>
+								</div>
+								{isEditing ? (
+									<textarea
+										contentEditable={false}
+										autoFocus
+										rows={1}
+										value={editDraft}
+										ref={(el) => {
+											if (!el) return;
+											el.style.height = "auto";
+											el.style.height = `${el.scrollHeight}px`;
+										}}
+										onFocus={(e) => {
+											const len = e.currentTarget.value.length;
+											e.currentTarget.setSelectionRange(len, len);
+										}}
+										onClick={(e) => e.stopPropagation()}
+										onChange={(e) => {
+											e.currentTarget.style.height = "auto";
+											e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+											applyDraftLive(group, e.target.value);
+										}}
+										onBlur={() => void commitEditing()}
+										onKeyDown={(e) => {
+											e.stopPropagation();
+											if (e.key === "Enter" && !e.shiftKey) {
+												e.preventDefault();
+												void commitEditing();
+											} else if (e.key === "Escape") {
+												e.preventDefault();
+												cancelEditing();
+											}
+										}}
+										style={{
+											display: "block",
+											width: "100%",
+											margin: 0,
+											padding: 0,
+											border: 0,
+											background: "transparent",
+											color: "var(--fg)",
+											font: "400 13px/1.6 var(--font-body)",
+											resize: "none",
+											overflow: "hidden",
+											outline: "none",
+											boxSizing: "border-box",
+											caretColor: "var(--fg)",
+										}}
+									/>
+								) : (
+									<div
+										role="textbox"
+										tabIndex={0}
+										contentEditable={!busy}
+										aria-busy={busy}
+										aria-readonly={busy}
+										suppressContentEditableWarning
+										spellCheck={false}
+										aria-label={ts("transcript.editorAria", { filename })}
+										aria-multiline="true"
+										onBeforeInput={handleBeforeInput}
+										onKeyDown={handleKeyDown}
+										onPaste={handlePaste}
+										style={{
+											lineHeight: 1.6,
+											wordBreak: "break-word",
+											outline: "none",
+											caretColor: "transparent",
+										}}
+									>
+										{group.words.map((cw) => (
+											<TranscriptWord
+												key={cw.id}
+												cw={cw}
+												isCue={selectedGroupId === null && cw.id === cueWordId}
+												target={trimTarget}
+												onRestore={removeTrimRun}
+												onAddTrimRange={onAddTrimRange}
+											/>
+										))}
+									</div>
+								)}
+							</div>
+						);
+					})}
 				</div>
 			)}
 		</span>
@@ -1202,13 +1602,14 @@ const TranscriptWord = memo(function TranscriptWord({
 			data-cue={isCue ? "true" : undefined}
 			style={{
 				display: "inline",
-				color: removed ? "var(--danger)" : "var(--fg)",
-				fontWeight: removed ? 600 : 400,
+				color: removed ? "var(--danger)" : isCue ? "var(--accent)" : "var(--fg)",
+				fontWeight: removed || isCue ? 600 : 400,
 				textDecoration: removed ? "line-through" : "none",
 				textDecorationColor: removed ? "var(--danger)" : undefined,
-				opacity: removed ? 0.9 : 1,
-				borderBottom: isCue ? "2px solid var(--accent)" : "none",
-				paddingBottom: isCue ? 1 : 0,
+				opacity: removed ? 0.85 : 1,
+				borderRadius: 4,
+				padding: isCue ? "1px 2px" : 0,
+				background: isCue ? "rgba(39, 224, 193, 0.14)" : "transparent",
 			}}
 			onMouseEnter={() => setHover(true)}
 			onMouseLeave={() => setHover(false)}

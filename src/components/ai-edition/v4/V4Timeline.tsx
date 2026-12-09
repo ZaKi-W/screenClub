@@ -719,6 +719,7 @@ export function V4Timeline({
 	// This large component only needs one persisted boolean. Subscribing it to the
 	// transient settings overlay made every inspector slider frame rebuild the full timeline.
 	const autoFocusAll = useProjectStore((state) => getEditorSettings(state.document).autoFocusAll);
+	const highlightedSpan = useProjectStore((state) => state.highlightedSpan);
 	const [autoEnhanceOpen, setAutoEnhanceOpen] = useState(false);
 	const [autoBusy, setAutoBusy] = useState(false);
 	// The AI cut pass reads the transcript, and the transcript is produced in the
@@ -1961,6 +1962,23 @@ export function V4Timeline({
 									/>
 								);
 							})}
+							{highlightedSpan && highlightedSpan.endSec > highlightedSpan.startSec ? (
+								<div
+									aria-hidden
+									data-testid="timeline-highlighted-span"
+									className={styles.tlHighlightedSpan}
+									style={{
+										left: `${pctOf(Math.max(0, highlightedSpan.startSec))}%`,
+										width: `${pctOf(
+											Math.max(
+												0.05,
+												Math.min(total, highlightedSpan.endSec) -
+													Math.max(0, highlightedSpan.startSec),
+											),
+										)}%`,
+									}}
+								/>
+							) : null}
 							{dragOver ? (
 								<div aria-hidden className={styles.tlDropHint}>
 									{t("toolbar.dropToAdd")}

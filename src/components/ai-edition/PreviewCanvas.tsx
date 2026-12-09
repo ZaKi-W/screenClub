@@ -71,6 +71,7 @@ import {
 } from "@/lib/zoomMath/cameraFullscreenUtils";
 import { clamp, clamp01 } from "@/utils/math";
 import { AnnotationLayer } from "./AnnotationLayer";
+import { CaptionsOverlay } from "./CaptionsOverlay";
 import { NativeCompositorOverlay } from "./NativeCompositorOverlay";
 import styles from "./NewEditorShell.module.css";
 import { type VideoSource, VirtualPreview } from "./VirtualPreview";
@@ -615,6 +616,9 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 							renderContent={!previewPolicy.useNativeCompositor}
 							clockRef={clockRef}
 						/>
+					) : null}
+					{!previewPolicy.useNativeCompositor ? (
+						<CaptionsOverlay clockRef={clockRef} containerHeight={layout.screenRect.height} />
 					) : null}
 				</div>
 			) : null}

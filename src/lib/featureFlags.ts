@@ -1,5 +1,4 @@
 /**
- * Temporarily hides transcription-driven features without removing their implementation.
- * Keep this false until the local Whisper pipeline is ready to ship again.
+ * Controls transcription-driven features (local Whisper STT, Captions & Transcript panes).
  */
-export const TRANSCRIPTION_FEATURE_ENABLED = false;
+export const TRANSCRIPTION_FEATURE_ENABLED = true;

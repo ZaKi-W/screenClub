@@ -47,6 +47,7 @@ export interface SttModelDescriptor {
 }
 
 const MODEL_BASE = "https://huggingface.co";
+const FALLBACK_MODEL_BASE = "https://hf-mirror.com";
 // ponytail: this is deliberately NOT "ggml-org/whisper.cpp" — that HF repo
 // (matching the GitHub org the engine now lives under) is access-gated and
 // returns 401 Unauthorized on every file, confirmed by curl. whisper.cpp's
@@ -155,6 +156,32 @@ export interface DownloadOptions {
 	fetcher?: typeof fetch;
 }
 
+function candidateUrlsFor(fileUrl: string): string[] {
+	const envBase = process.env.HF_ENDPOINT?.trim().replace(/\/+$/, "");
+	const urls: string[] = [];
+	if (envBase && fileUrl.startsWith(MODEL_BASE)) {
+		urls.push(envBase + fileUrl.slice(MODEL_BASE.length));
+	}
+	urls.push(fileUrl);
+	if (fileUrl.startsWith(MODEL_BASE) && envBase !== FALLBACK_MODEL_BASE) {
+		urls.push(FALLBACK_MODEL_BASE + fileUrl.slice(MODEL_BASE.length));
+	}
+	return [...new Set(urls)];
+}
+
+async function fetchFromCandidates(fileUrl: string, fetcher: typeof fetch): Promise<Response> {
+	const urls = candidateUrlsFor(fileUrl);
+	let lastErr: unknown;
+	for (const url of urls) {
+		try {
+			return await fetchWithRetry(url, fetcher);
+		} catch (err) {
+			lastErr = err;
+		}
+	}
+	throw lastErr;
+}
+
 /**
  * Stream a model file to disk atomically (<filename>.partial → rename on
  * success), optionally verify the SHA-256.
@@ -186,7 +213,9 @@ async function ensureFile(
 	await mkdir(path.dirname(filePath), { recursive: true });
 
 	const fetcher = options.fetcher ?? fetch;
-	const res = await fetchWithRetry(fileUrl, fetcher);
+	const res = options.fetcher
+		? await fetchWithRetry(fileUrl, fetcher)
+		: await fetchFromCandidates(fileUrl, fetcher);
 	const tmp = `${filePath}.partial`;
 	let downloaded = 0;
 

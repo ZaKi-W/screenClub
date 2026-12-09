@@ -1733,6 +1733,18 @@
 	background: var(--danger-soft);
 	color: var(--danger);
 }
+.tlHighlightedSpan {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	z-index: 6;
+	pointer-events: none;
+	border-radius: 6px;
+	background: rgba(39, 224, 193, 0.2);
+	border: 1.5px solid rgba(39, 224, 193, 0.85);
+	box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), inset 0 0 12px rgba(39, 224, 193, 0.14);
+	transition: left 0.12s ease, width 0.12s ease;
+}
 .tlDropHint {
 	position: absolute;
 	inset: 0;
