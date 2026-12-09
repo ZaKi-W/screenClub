@@ -189,7 +189,15 @@ pub(crate) unsafe fn walk_timeline_frames(
     on_frame: &mut dyn FnMut(u64, *const crate::ffi::AVFrame, *const crate::ffi::AVFrame) -> Result<()>,
     on_clip_end: &mut dyn FnMut(usize, f64, u64, &[SpeedSegment]) -> Result<()>,
 ) -> Result<u64> {
-    let cursor_enabled = scene.as_ref().map(|s| s.cursor.show).unwrap_or(false);
+    let cursor_enabled = scene
+        .as_ref()
+        .map(|s| {
+            s.cursor.show
+                || s.zoom_regions
+                    .iter()
+                    .any(|z| z.focus_mode.as_deref() == Some("auto"))
+        })
+        .unwrap_or(false);
     let cursor_smoothing = scene.as_ref().map(|s| s.cursor.smoothing).unwrap_or(0.0);
     let mut cursor_tracks: HashMap<String, CursorTrack> = HashMap::new();
     let mut cursor_active_path: Option<String> = None;
