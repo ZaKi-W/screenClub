@@ -93,7 +93,9 @@
 			"edit": "Chỉnh sửa",
 			"rec": "Ghi hình"
 		},
-		"recordScreen": "Ghi hình"
+		"recordScreen": "Ghi hình",
+		"undo": "Hoàn tác",
+		"redo": "Làm lại"
 	},
 	"aspectRatio": {
 		"label": "Tỷ lệ khung hình",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "Không có GPU tương thích — kết xuất trên CPU nên phát lại chậm hơn.",
 		"exportWarning": "Không có GPU tương thích: lần xuất này chạy trên CPU và sẽ lâu hơn bình thường rất nhiều."
+	},
+	"settingsDialog": {
+		"title": "Cài đặt",
+		"general": "Chung",
+		"shortcuts": "Phím tắt",
+		"language": "Ngôn ngữ",
+		"languageDescription": "Chọn ngôn ngữ hiển thị cho ZakiStudio.",
+		"previewPerformance": "Hiệu năng xem trước",
+		"previewPerformanceDescription": "Cân bằng độ mượt và chi tiết hiển thị khi chỉnh sửa.",
+		"previewModes": {
+			"quality": "Chất lượng",
+			"qualityDesc": "Mượt 60 fps · đầy đủ hiệu ứng xem trước",
+			"performance": "Hiệu năng",
+			"performanceDesc": "Mượt 60 fps · giảm hiệu ứng xem trước",
+			"powerSaving": "Tiết kiệm pin",
+			"powerSavingDesc": "30 fps · giảm hiệu ứng xem trước"
+		}
 	}
 }

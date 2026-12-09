@@ -21,7 +21,12 @@ import {
 	useTimelineTranscriptGate,
 	useTranscriptionStore,
 } from "@/lib/ai-edition/store/transcriptionStore";
-import { useUndoRedoShortcuts } from "@/lib/ai-edition/store/undo";
+import {
+	redo as redoDocument,
+	undo as undoDocument,
+	useUndoRedoShortcuts,
+	useUndoRedoState,
+} from "@/lib/ai-edition/store/undo";
 import { useSequentialTimelineOps } from "@/lib/ai-edition/store/useSequentialTimelineOps";
 import { useTimeline } from "@/lib/ai-edition/store/useTimeline";
 import { locateVirtualPosition } from "@/lib/ai-edition/timeline/virtual-preview";
@@ -43,6 +48,7 @@ import {
 } from "./Modals";
 import { Preview } from "./Preview";
 import type { TrimTarget } from "./RightPanes";
+import { AppSettingsDialog } from "./v4/AppSettingsDialog";
 import v4 from "./v4/EditorShellV4.module.css";
 import { type EditorMode, EditorTopBar } from "./v4/EditorTopBar";
 import { type Facet, FloatingInspector } from "./v4/FloatingInspector";
@@ -151,6 +157,7 @@ export function NewEditorShell() {
 	// mounted per trigger site.
 	const [editClipTarget, setEditClipTarget] = useState<AxcutClip | null>(null);
 	const [exportOpen, setExportOpen] = useState(false);
+	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [unsavedPrompt, setUnsavedPrompt] = useState<{
 		action: "close" | "new" | "open" | "record";
 		resolve: (choice: UnsavedChoice) => void;
@@ -177,6 +184,7 @@ export function NewEditorShell() {
 		[transcriptions],
 	);
 	const tl = useTimeline();
+	const { canUndo, canRedo } = useUndoRedoState();
 	useUndoRedoShortcuts(() => {
 		// ponytail: placeholder, wire when undo stack merges with history
 	});
@@ -765,8 +773,8 @@ export function NewEditorShell() {
 	}, [hasAsset]);
 
 	const handleOpenSettings = useCallback(() => {
-		openShortcutsConfig();
-	}, [openShortcutsConfig]);
+		setSettingsOpen(true);
+	}, []);
 
 	const pasteRegion = useCallback(async () => {
 		const doc = useProjectStore.getState().document;
@@ -1167,18 +1175,21 @@ export function NewEditorShell() {
 				onModeChange={setMode}
 				projectTitle={project?.title ?? null}
 				dirty={dirty}
+				canUndo={canUndo}
+				canRedo={canRedo}
 				canExport={hasAsset}
 				chatOpen={chatOpen}
 				actions={{
 					openProject: () => setOpenProjectOpen(true),
 					newProject: () => setNewProjectOpen(true),
 					save: () => void handleSave(),
-					export: handleExport,
-					openRecorder: () => {
-						void window.electronAPI?.switchToHud?.().catch((err) => {
-							console.error("Failed to open recorder HUD:", err);
-						});
+					undo: () => {
+						undoDocument();
 					},
+					redo: () => {
+						redoDocument();
+					},
+					export: handleExport,
 					openSettings: handleOpenSettings,
 					renameProject: handleRenameProject,
 					toggleChat: () => setChatOpen((v) => !v),
@@ -1385,6 +1396,7 @@ export function NewEditorShell() {
 				onChoose={handleConfirmUnsaved}
 			/>
 			<ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} document={document} />
+			<AppSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 		</div>
 	);
 }

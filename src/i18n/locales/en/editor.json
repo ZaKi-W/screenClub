@@ -93,7 +93,9 @@
 			"edit": "Edit",
 			"rec": "Rec"
 		},
-		"recordScreen": "Record"
+		"recordScreen": "Record",
+		"undo": "Undo",
+		"redo": "Redo"
 	},
 	"aspectRatio": {
 		"label": "Aspect ratio",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "Running without a compatible GPU — rendering on CPU, so playback is slower.",
 		"exportWarning": "No compatible GPU: this export runs on CPU and will take much longer than usual."
+	},
+	"settingsDialog": {
+		"title": "Settings",
+		"general": "General",
+		"shortcuts": "Keyboard Shortcuts",
+		"language": "Language",
+		"languageDescription": "Choose the display language for ZakiStudio.",
+		"previewPerformance": "Preview Performance",
+		"previewPerformanceDescription": "Balance preview frame rate and visual detail while editing.",
+		"previewModes": {
+			"quality": "Quality",
+			"qualityDesc": "Smooth 60 fps · full preview decoration",
+			"performance": "Performance",
+			"performanceDesc": "Smooth 60 fps · reduced preview decoration",
+			"powerSaving": "Power Saving",
+			"powerSavingDesc": "30 fps · reduced preview decoration"
+		}
 	}
 }

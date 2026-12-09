@@ -93,7 +93,9 @@
 			"edit": "Modifica",
 			"rec": "Registra"
 		},
-		"recordScreen": "Registra"
+		"recordScreen": "Registra",
+		"undo": "Annulla",
+		"redo": "Ripristina"
 	},
 	"aspectRatio": {
 		"label": "Proporzioni",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "Nessuna GPU compatibile: il rendering avviene sulla CPU, quindi la riproduzione è più lenta.",
 		"exportWarning": "Nessuna GPU compatibile: questa esportazione viene eseguita sulla CPU e richiederà molto più tempo del solito."
+	},
+	"settingsDialog": {
+		"title": "Impostazioni",
+		"general": "Generali",
+		"shortcuts": "Scorciatoie da tastiera",
+		"language": "Lingua",
+		"languageDescription": "Scegli la lingua di visualizzazione di ZakiStudio.",
+		"previewPerformance": "Prestazioni anteprima",
+		"previewPerformanceDescription": "Bilancia fluidità e dettagli visivi durante il montaggio.",
+		"previewModes": {
+			"quality": "Qualità",
+			"qualityDesc": "60 fps fluidi · anteprima completa",
+			"performance": "Prestazioni",
+			"performanceDesc": "60 fps fluidi · anteprima ridotta",
+			"powerSaving": "Risparmio energetico",
+			"powerSavingDesc": "30 fps · anteprima ridotta"
+		}
 	}
 }

@@ -1,16 +1,15 @@
 import {
-	ChevronDown,
 	Download,
 	FolderOpen,
 	FolderPlus,
-	Languages,
 	PanelLeft,
+	Redo2,
 	Save,
 	Settings,
+	Undo2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { useI18n, useScopedT } from "@/contexts/I18nContext";
-import { getAvailableLocales, getLocaleName, getLocaleShort } from "@/i18n/loader";
+import { useState } from "react";
+import { useScopedT } from "@/contexts/I18nContext";
 import styles from "./EditorShellV4.module.css";
 
 export type EditorMode = "media" | "edit" | "rec";
@@ -19,8 +18,9 @@ export interface TopBarActions {
 	openProject: () => void;
 	newProject: () => void;
 	save: () => void;
+	undo: () => void;
+	redo: () => void;
 	export: () => void;
-	openRecorder: () => void;
 	openSettings: () => void;
 	renameProject: (title: string) => void;
 	toggleChat: () => void;
@@ -31,6 +31,8 @@ interface EditorTopBarProps {
 	onModeChange: (mode: EditorMode) => void;
 	projectTitle: string | null;
 	dirty: boolean;
+	canUndo: boolean;
+	canRedo: boolean;
 	canExport: boolean;
 	chatOpen: boolean;
 	actions: TopBarActions;
@@ -47,6 +49,8 @@ export function EditorTopBar({
 	onModeChange,
 	projectTitle,
 	dirty,
+	canUndo,
+	canRedo,
 	canExport,
 	chatOpen,
 	actions,
@@ -123,7 +127,27 @@ export function EditorTopBar({
 				) : null}
 			</button>
 			<span className={styles.sep} aria-hidden />
-			<LangButton />
+			<button
+				type="button"
+				className={styles.iconBtn}
+				title={t("topbar.undo")}
+				aria-label={t("topbar.undo")}
+				disabled={!canUndo}
+				onClick={actions.undo}
+			>
+				<Undo2 size={16} />
+			</button>
+			<button
+				type="button"
+				className={styles.iconBtn}
+				title={t("topbar.redo")}
+				aria-label={t("topbar.redo")}
+				disabled={!canRedo}
+				onClick={actions.redo}
+			>
+				<Redo2 size={16} />
+			</button>
+			<span className={styles.sep} aria-hidden />
 			{/* Both states are always rendered, stacked in one grid cell, so the slot
 			    keeps the width of the longer label and the bar doesn't twitch every
 			    time the document goes dirty. The inactive one is visibility:hidden,
@@ -160,16 +184,6 @@ export function EditorTopBar({
 				))}
 			</div>
 
-			<button
-				type="button"
-				className={styles.recordBtn}
-				title={t("topbar.recordScreen")}
-				aria-label={t("topbar.recordScreen")}
-				onClick={actions.openRecorder}
-			>
-				<span className={styles.recordDot} aria-hidden />
-				{t("topbar.recordScreen")}
-			</button>
 			<button
 				type="button"
 				className={styles.iconBtn}
@@ -250,80 +264,5 @@ function ProjectNameField({
 		>
 			<span className={styles.projectNameLabel}>{title ?? t("topbar.noProject")}</span>
 		</button>
-	);
-}
-
-function LangButton() {
-	const { locale, setLocale } = useI18n();
-	const t = useScopedT("editor");
-	const [open, setOpen] = useState(false);
-	const ref = useRef<HTMLDivElement | null>(null);
-	useEffect(() => {
-		if (!open) return;
-		const onDocClick = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-		};
-		document.addEventListener("mousedown", onDocClick);
-		return () => document.removeEventListener("mousedown", onDocClick);
-	}, [open]);
-	return (
-		<div ref={ref} style={{ position: "relative", flexShrink: 0 }}>
-			<button
-				type="button"
-				className={styles.iconBtn}
-				style={{ width: "auto", padding: "0 8px", gap: 6, display: "inline-flex" }}
-				onClick={() => setOpen((v) => !v)}
-				aria-label={t("topbar.changeLanguage")}
-				aria-pressed={open}
-			>
-				<Languages size={15} />
-				{/* Fixed-width, centred: the short labels run from "EN" to "PT-BR" to
-				    the CJK "简中", and letting the button size to them moved everything
-				    to its right on each language change. */}
-				<span className={styles.langShort}>{getLocaleShort(locale)}</span>
-				<ChevronDown size={9} style={{ color: "var(--muted)" }} />
-			</button>
-			{open ? (
-				<div
-					style={{
-						position: "absolute",
-						top: "calc(100% + 4px)",
-						right: 0,
-						minWidth: 160,
-						background: "var(--surface)",
-						border: "1px solid var(--border)",
-						borderRadius: "var(--r-md)",
-						boxShadow: "var(--elev-pop)",
-						padding: 4,
-						zIndex: 60,
-					}}
-				>
-					{getAvailableLocales().map((code) => (
-						<button
-							key={code}
-							type="button"
-							style={{
-								display: "block",
-								width: "100%",
-								textAlign: "left",
-								padding: "6px 10px",
-								border: 0,
-								background: code === locale ? "var(--accent-wash)" : "transparent",
-								color: code === locale ? "var(--accent)" : "var(--fg-2)",
-								borderRadius: "var(--r-sm)",
-								cursor: "pointer",
-								font: "500 12px var(--font-body)",
-							}}
-							onClick={() => {
-								setLocale(code);
-								setOpen(false);
-							}}
-						>
-							{getLocaleName(code)}
-						</button>
-					))}
-				</div>
-			) : null}
-		</div>
 	);
 }

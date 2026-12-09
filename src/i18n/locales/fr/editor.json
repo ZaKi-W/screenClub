@@ -93,7 +93,9 @@
 			"edit": "Édition",
 			"rec": "Enregistrement"
 		},
-		"recordScreen": "Enregistrer"
+		"recordScreen": "Enregistrer",
+		"undo": "Annuler",
+		"redo": "Rétablir"
 	},
 	"aspectRatio": {
 		"label": "Format",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "Aucun GPU compatible — rendu sur CPU, la lecture est donc plus lente.",
 		"exportWarning": "Aucun GPU compatible : cet export tourne sur CPU et sera beaucoup plus long que d'habitude."
+	},
+	"settingsDialog": {
+		"title": "Paramètres",
+		"general": "Général",
+		"shortcuts": "Raccourcis clavier",
+		"language": "Langue",
+		"languageDescription": "Choisissez la langue d’affichage de ZakiStudio.",
+		"previewPerformance": "Performance de l’aperçu",
+		"previewPerformanceDescription": "Équilibrez fluidité et détails visuels lors de l’édition.",
+		"previewModes": {
+			"quality": "Qualité",
+			"qualityDesc": "60 ips fluides · rendu d’aperçu complet",
+			"performance": "Performance",
+			"performanceDesc": "60 ips fluides · effets d’aperçu réduits",
+			"powerSaving": "Économie d’énergie",
+			"powerSavingDesc": "30 ips · effets d’aperçu réduits"
+		}
 	}
 }

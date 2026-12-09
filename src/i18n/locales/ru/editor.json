@@ -93,7 +93,9 @@
 			"edit": "Редактирование",
 			"rec": "Запись"
 		},
-		"recordScreen": "Запись"
+		"recordScreen": "Запись",
+		"undo": "Отменить",
+		"redo": "Повторить"
 	},
 	"aspectRatio": {
 		"label": "Соотношение сторон",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "Совместимый GPU не найден — отрисовка на CPU, поэтому воспроизведение медленнее.",
 		"exportWarning": "Совместимый GPU не найден: этот экспорт выполняется на CPU и займёт намного больше времени."
+	},
+	"settingsDialog": {
+		"title": "Настройки",
+		"general": "Основные",
+		"shortcuts": "Горячие клавиши",
+		"language": "Язык интерфейса",
+		"languageDescription": "Выберите язык отображения ZakiStudio.",
+		"previewPerformance": "Производительность предпросмотра",
+		"previewPerformanceDescription": "Баланс между плавностью и детализацией во время монтажа.",
+		"previewModes": {
+			"quality": "Качество",
+			"qualityDesc": "Плавные 60 к/с · полное оформление предпросмотра",
+			"performance": "Производительность",
+			"performanceDesc": "Плавные 60 к/с · упрощённое оформление",
+			"powerSaving": "Энергосбережение",
+			"powerSavingDesc": "30 к/с · упрощённое оформление"
+		}
 	}
 }

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import "./styles/fonts.css";
 import "./styles/design-tokens.css";
 
+import { GlobalTooltipLayer } from "./components/ui/GlobalTooltipLayer";
 import { Toaster } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useScopedT } from "./contexts/I18nContext";
@@ -193,6 +194,7 @@ export default function App() {
 	return (
 		<TooltipProvider>
 			<Suspense fallback={null}>{showNotes ? <NotesWindow /> : content}</Suspense>
+			<GlobalTooltipLayer />
 			<Toaster theme="dark" />
 		</TooltipProvider>
 	);

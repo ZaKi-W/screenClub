@@ -93,7 +93,9 @@
 			"edit": "编辑",
 			"rec": "录制"
 		},
-		"recordScreen": "录屏"
+		"recordScreen": "录屏",
+		"undo": "撤销",
+		"redo": "重做"
 	},
 	"aspectRatio": {
 		"label": "宽高比",
@@ -412,5 +414,22 @@
 	"cpuCompositor": {
 		"notice": "没有兼容的 GPU，正在使用 CPU 渲染，因此播放较慢。",
 		"exportWarning": "没有兼容的 GPU：本次导出将在 CPU 上运行，耗时会比平常长很多。"
+	},
+	"settingsDialog": {
+		"title": "设置",
+		"general": "通用",
+		"shortcuts": "键盘快捷键",
+		"language": "界面语言",
+		"languageDescription": "选择 ZakiStudio 的显示语言，切换后立即生效。",
+		"previewPerformance": "预览性能",
+		"previewPerformanceDescription": "在编辑预览时平衡画面流畅度与渲染开销。",
+		"previewModes": {
+			"quality": "画质优先",
+			"qualityDesc": "流畅 60 fps · 完整预览特效",
+			"performance": "性能均衡",
+			"performanceDesc": "流畅 60 fps · 精简预览装饰",
+			"powerSaving": "省电模式",
+			"powerSavingDesc": "30 fps · 精简预览装饰"
+		}
 	}
 }
