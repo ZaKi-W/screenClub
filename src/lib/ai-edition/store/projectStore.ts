@@ -30,6 +30,8 @@ export interface ProjectState {
 	dirty: boolean;
 	/** Timestamp of the most recent successful save (used by the titlebar indicator). */
 	lastSavedAt: Date | null;
+	/** Transient timeline span highlight (e.g. when a transcript sentence is clicked). */
+	highlightedSpan: { startSec: number; endSec: number } | null;
 
 	loadProject: (projectId: string) => Promise<void>;
 	createProject: (title: string) => Promise<AxcutDocument>;
@@ -47,6 +49,7 @@ export interface ProjectState {
 	setSourceDuration: (sec: number) => void;
 	setCurrentTime: (sec: number) => void;
 	setPlaying: (playing: boolean) => void;
+	setHighlightedSpan: (span: { startSec: number; endSec: number } | null) => void;
 	markClean: () => void;
 	clear: () => void;
 }
@@ -68,6 +71,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 	playing: false,
 	dirty: false,
 	lastSavedAt: null,
+	highlightedSpan: null,
 
 	async loadProject(projectId) {
 		set({ status: "loading", error: null });
@@ -85,6 +89,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 				error: null,
 				dirty: false,
 				lastSavedAt: new Date(),
+				highlightedSpan: null,
 			});
 			void import("./undo").then(({ clearHistory }) => clearHistory());
 		} catch (error) {
@@ -111,6 +116,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 				error: null,
 				dirty: false,
 				lastSavedAt: new Date(),
+				highlightedSpan: null,
 			});
 			void import("./undo").then(({ clearHistory }) => clearHistory());
 			return document;
@@ -296,6 +302,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 		set({ playing });
 	},
 
+	setHighlightedSpan(span) {
+		set({ highlightedSpan: span });
+	},
+
 	clear() {
 		liveGestureSnapshot = null;
 		set({
@@ -309,6 +319,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 			playing: false,
 			dirty: false,
 			lastSavedAt: null,
+			highlightedSpan: null,
 		});
 	},
 
