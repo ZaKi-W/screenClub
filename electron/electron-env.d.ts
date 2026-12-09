@@ -187,63 +187,6 @@ interface Window {
 			message?: string;
 			error?: string;
 		}>;
-		isNativeLinuxCaptureAvailable: () => Promise<{
-			success: boolean;
-			available: boolean;
-			helperPath?: string;
-			reason?: "unsupported-platform" | "missing-helper" | string;
-			error?: string;
-		}>;
-		/**
-		 * Raises the compositor's picker and holds the grant until the recording
-		 * actually starts, so a countdown can run AFTER the user has chosen.
-		 *
-		 * Best-effort: a `success: false` means "start normally", never "fail".
-		 */
-		prepareNativeLinuxRecording: (
-			request: import("../src/lib/nativeLinuxRecording").NativeLinuxRecordingRequest,
-		) => Promise<{
-			success: boolean;
-			recordingId?: number;
-			sourceKind?: "monitor" | "window" | "virtual" | null;
-			reason?: string;
-			error?: string;
-		}>;
-		/** Drops a prepared session when the countdown was abandoned. */
-		cancelNativeLinuxPrepare: () => Promise<{ success: boolean }>;
-		startNativeLinuxRecording: (
-			request: import("../src/lib/nativeLinuxRecording").NativeLinuxRecordingRequest,
-		) => Promise<import("../src/lib/nativeLinuxRecording").NativeLinuxRecordingStartResult>;
-		pauseNativeLinuxRecording: () => Promise<{
-			success: boolean;
-			error?: string;
-		}>;
-		resumeNativeLinuxRecording: () => Promise<{
-			success: boolean;
-			error?: string;
-		}>;
-		stopNativeLinuxRecording: (discard?: boolean) => Promise<{
-			success: boolean;
-			path?: string;
-			session?: import("../src/lib/recordingSession").RecordingSession;
-			message?: string;
-			discarded?: boolean;
-			error?: string;
-		}>;
-		attachNativeLinuxWebcamRecording: (payload: {
-			screenVideoPath: string;
-			recordingId: number;
-			webcam: import("../src/lib/recordingSession").RecordedVideoAssetInput;
-			cursorCaptureMode?: import("../src/lib/recordingSession").CursorCaptureMode;
-			durationMs?: number;
-			webcamOffsetMs?: number;
-		}) => Promise<{
-			success: boolean;
-			path?: string;
-			session?: import("../src/lib/recordingSession").RecordingSession;
-			message?: string;
-			error?: string;
-		}>;
 		discardCursorTelemetry: (recordingId: number) => Promise<void>;
 		getCursorTelemetry: (videoPath?: string) => Promise<{
 			success: boolean;
