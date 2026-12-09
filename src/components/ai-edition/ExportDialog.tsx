@@ -8,8 +8,8 @@
 // used by the legacy VideoEditor; this one is a compact surface tuned for
 // the new shell's modal style.
 
-import { Download, FileVideo, Loader2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, FileVideo, FolderOpen, Loader2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useScopedT } from "@/contexts/I18nContext";
 import {
@@ -22,6 +22,7 @@ import { performanceBaseline } from "@/lib/ai-edition/perf/performanceBaseline";
 import type { AxcutDocument } from "@/lib/ai-edition/schema";
 import { getEditorSettings } from "@/lib/ai-edition/store/editorSettings";
 import { resolveClipSourceEndSec } from "@/lib/ai-edition/timeline/clipDuration";
+import { calculateSpeedAdjustedDurationSec } from "@/lib/ai-edition/timeline/speed";
 import {
 	calculatePresetMp4ExportSettings,
 	type ExportCompressionPreset,
@@ -36,13 +37,40 @@ import {
 } from "@/lib/exporter";
 import { calculateMp4ExportSettings, wouldUpscale } from "@/lib/exporter/mp4ExportSettings";
 import { loadUserPreferences, saveUserPreferences } from "@/lib/userPreferences";
-import { exportGifNative, exportMultiNative, useIsCpuCompositor } from "@/native";
+import {
+	cancelExportNative,
+	exportGifNative,
+	exportMultiNative,
+	useIsCpuCompositor,
+} from "@/native";
 import type { CompositorClipInput } from "@/native/contracts";
 import { buildSceneDescription, resolveVisibleClips } from "@/native/sceneDescription";
 import { ModalShell } from "./Modals";
 import styles from "./NewEditorShell.module.css";
 
 type Phase = "idle" | "configuring" | "rendering" | "writing" | "done" | "error";
+
+/**
+ * Sanitize a project title for use as a default export filename.
+ * Preserves Unicode letters/digits (e.g. Chinese/Japanese/Korean) while
+ * stripping characters forbidden by macOS/Windows filesystems.
+ */
+export function sanitizeExportFileName(
+	title: string | null | undefined,
+	format: ExportFormat,
+): string {
+	const withoutControlChars = [...(title || "ZakiStudio")]
+		.map((ch) => (ch.charCodeAt(0) < 32 ? "_" : ch))
+		.join("");
+	const cleaned = withoutControlChars
+		.replace(/[\\/:*?"<>|]+/g, "_")
+		.replace(/\s+/g, " ")
+		.replace(/^[.\s_]+|[.\s_]+$/g, "")
+		.slice(0, 60)
+		.trim();
+	const ext = format === "gif" ? ".gif" : ".mp4";
+	return `${cleaned || "export"}${ext}`;
+}
 
 /** hh:mm:ss (always shows hours, unlike the shared mm:ss `formatTimePadded`) — exports can run
  *  past an hour on either axis (video duration or render wall-time). */
@@ -125,14 +153,16 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 	);
 	const [fps, setFps] = useState<24 | 30 | 60>(initialPreferences.exportFrameRate);
 	const [codec, setCodec] = useState<ExportVideoCodec>(initialPreferences.exportCodec);
-	const [gifFrameRate, setGifFrameRate] = useState<GifFrameRate>(15);
-	const [gifSize, setGifSize] = useState<GifSizePreset>("medium");
-	const [gifLoop, setGifLoop] = useState(true);
+	const [gifFrameRate, setGifFrameRate] = useState<GifFrameRate>(
+		initialPreferences.exportGifFrameRate,
+	);
+	const [gifSize, setGifSize] = useState<GifSizePreset>(initialPreferences.exportGifSize);
+	const [gifLoop, setGifLoop] = useState<boolean>(initialPreferences.exportGifLoop);
 	const [phase, setPhase] = useState<Phase>("idle");
 	const [progress, setProgress] = useState<ExportProgress | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [savedPath, setSavedPath] = useState<string | null>(null);
-	const cancelRef = useRef<{ cancel: () => void } | null>(null);
+	const [cancelling, setCancelling] = useState(false);
 
 	// (Old behavior: the native compositor overlay used to be a top-level OS window outside the
 	//  Chromium surface, so we'd hide it here to put this modal in front. The compositor now
@@ -211,12 +241,25 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			aspectRatioValue: EXPORT_ASPECT,
 		});
 	const selectedMp4Settings = tierOutputDims();
-	const estimatedDurationSec = document
-		? buildNativeClipList(document).reduce(
-				(sum, clip) => sum + Math.max(0, clip.sourceEndSec - clip.sourceStartSec),
-				0,
-			)
-		: 0;
+	const gifSourceDims = useMemo(
+		() =>
+			smallestSource
+				? calculateMp4ExportSettings({
+						quality: "source",
+						sourceWidth: smallestSource.width,
+						sourceHeight: smallestSource.height,
+						aspectRatioValue: EXPORT_ASPECT,
+					})
+				: null,
+		[smallestSource, EXPORT_ASPECT],
+	);
+	const resolvedGifDims = gifOutputDims(gifSize, gifSourceDims);
+	const estimatedDurationSec = useMemo(() => {
+		if (!document) return 0;
+		const clips = buildNativeClipList(document);
+		const scene = buildSceneDescription(document);
+		return calculateSpeedAdjustedDurationSec(clips, scene.speedRegions);
+	}, [document]);
 	const estimatedMaxOutputSizeMb =
 		estimatedDurationSec > 0
 			? Math.ceil(((selectedMp4Settings.bitrate + 192_000) * estimatedDurationSec) / 8_000_000)
@@ -228,13 +271,25 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			setProgress(null);
 			setError(null);
 			setSavedPath(null);
-			cancelRef.current = null;
+			setCancelling(false);
 		}
 	}, [open]);
 
 	const handleClose = () => {
 		if (phase === "rendering" || phase === "writing") return;
 		onClose();
+	};
+
+	const handleCancelOrClose = () => {
+		if (phase === "rendering") {
+			if (cancelling) return;
+			setCancelling(true);
+			void cancelExportNative().catch((err) => {
+				console.warn("[export] failed to request export cancellation:", err);
+			});
+			return;
+		}
+		handleClose();
 	};
 
 	const handleStart = async () => {
@@ -246,16 +301,13 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			return;
 		}
 
-		const safeName = (document.project.title || "ZakiStudio")
-			.replace(/[^a-z0-9-_]+/gi, "_")
-			.replace(/^_+|_+$/g, "")
-			.slice(0, 60);
-		const suggested = `${safeName || "export"}${format === "gif" ? ".gif" : ".mp4"}`;
+		const suggested = sanitizeExportFileName(document.project.title, format);
 
 		setPhase("configuring");
 		setError(null);
 		setProgress(null);
 		setSavedPath(null);
+		setCancelling(false);
 
 		let pickedPath: string | undefined;
 		try {
@@ -282,16 +334,12 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			setPhase("rendering");
 			// Render the real timeline when there are clips; else fall back to the fixture.
 			const clips = buildNativeClipList(document);
+			const scene = buildSceneDescription(document);
 			// GIF runs at its own frame rate, so the progress total has to use it.
 			const outFps = format === "gif" ? gifFrameRate : fps;
-			// Total frames the encoder will produce, known upfront from the timeline (sum of
-			// each clip's trimmed source duration) — the native side only reports frames
-			// AFTER encoding one (onNativeExportProgress), it doesn't know/send a total, so
-			// this is computed here to turn that raw count into a percentage.
-			const totalDurationSec = clips.reduce(
-				(sum, c) => sum + Math.max(0, c.sourceEndSec - c.sourceStartSec),
-				0,
-			);
+			// Total frames the encoder will produce, adjusted for speed regions so the
+			// progress percentage and ETA stay accurate when clips are sped up or slowed down.
+			const totalDurationSec = calculateSpeedAdjustedDurationSec(clips, scene.speedRegions);
 			const totalFrames = Math.max(1, Math.round(totalDurationSec * outFps));
 			const startedAt = Date.now();
 			const unsubscribeProgress = window.electronAPI?.onNativeExportProgress?.((frames) => {
@@ -308,16 +356,8 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 			let finishFailure: (() => void) | null = null;
 			let finishCancellation: (() => void) | null = null;
 			try {
-				const sceneJson = JSON.stringify(buildSceneDescription(document));
+				const sceneJson = JSON.stringify(scene);
 				const outDims = tierOutputDims();
-				const gifSourceDims = smallestSource
-					? calculateMp4ExportSettings({
-							quality: "source",
-							sourceWidth: smallestSource.width,
-							sourceHeight: smallestSource.height,
-							aspectRatioValue: EXPORT_ASPECT,
-						})
-					: null;
 				if (clips.length === 0) {
 					throw new Error(t("exportDialog.nothingToExport"));
 				}
@@ -329,7 +369,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 						? await exportGifNative(clips, pickedPath, sceneJson, {
 								// GIF is 256-colour and grows fast; cap the long edge at the
 								// chosen preset rather than exporting at source size.
-								...gifOutputDims(gifSize, gifSourceDims),
+								...resolvedGifDims,
 								fps: gifFrameRate,
 								// 0 = infinite, the historical GIF default; 1 = play once.
 								loopCount: gifLoop ? 0 : 1,
@@ -363,13 +403,26 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					},
 				});
 			} catch (err) {
-				if (err instanceof Error && err.name === "AbortError") finishCancellation?.();
-				else finishFailure?.();
-				setError(err instanceof Error ? err.message : String(err));
-				setPhase("error");
-				toast.error(t("exportDialog.exportFailed"), {
-					description: err instanceof Error ? err.message : String(err),
-				});
+				const errMsg = err instanceof Error ? err.message : String(err);
+				const isCancelled =
+					(err instanceof Error && err.name === "AbortError") ||
+					errMsg.includes("EXPORT_CANCELLED");
+				if (isCancelled) {
+					finishCancellation?.();
+					setCancelling(false);
+					setPhase("idle");
+					setProgress(null);
+					setError(null);
+					toast.info(t("exportDialog.exportCancelled"));
+				} else {
+					finishFailure?.();
+					setCancelling(false);
+					setError(errMsg);
+					setPhase("error");
+					toast.error(t("exportDialog.exportFailed"), {
+						description: errMsg,
+					});
+				}
 			} finally {
 				unsubscribeProgress?.();
 			}
@@ -622,7 +675,10 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 										type="button"
 										key={r.value}
 										disabled={isBusy}
-										onClick={() => setGifFrameRate(r.value)}
+										onClick={() => {
+											setGifFrameRate(r.value);
+											saveUserPreferences({ exportGifFrameRate: r.value });
+										}}
 										style={segStyle(gifFrameRate === r.value)}
 									>
 										{r.value} FPS
@@ -648,7 +704,10 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 										type="button"
 										key={s}
 										disabled={isBusy}
-										onClick={() => setGifSize(s)}
+										onClick={() => {
+											setGifSize(s);
+											saveUserPreferences({ exportGifSize: s });
+										}}
 										style={segStyle(gifSize === s)}
 									>
 										{GIF_SIZE_PRESETS[s].label}
@@ -663,7 +722,13 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 								className={`${styles.toggle} ${gifLoop ? styles.isOn : ""}`}
 								aria-pressed={gifLoop}
 								disabled={isBusy}
-								onClick={() => setGifLoop((v) => !v)}
+								onClick={() => {
+									setGifLoop((v) => {
+										const next = !v;
+										saveUserPreferences({ exportGifLoop: next });
+										return next;
+									});
+								}}
 							/>
 						</div>
 						<div
@@ -673,6 +738,9 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 								letterSpacing: "0.04em",
 							}}
 						>
+							{resolvedGifDims.width && resolvedGifDims.height
+								? `${resolvedGifDims.width} × ${resolvedGifDims.height} · `
+								: ""}
 							{gifFrameRate} FPS · {gifSizeLabel} ·{" "}
 							{gifLoop ? t("exportDialog.loopOn") : t("exportDialog.loopOff")}
 						</div>
@@ -717,10 +785,14 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					<button
 						type="button"
 						className={`${styles.btn} ${styles.btnSecondary}`}
-						onClick={handleClose}
-						disabled={isBusy}
+						onClick={handleCancelOrClose}
+						disabled={phase === "configuring" || phase === "writing" || cancelling}
 					>
-						{phase === "done" ? t("exportDialog.close") : t("exportDialog.cancel")}
+						{phase === "done"
+							? t("exportDialog.close")
+							: cancelling
+								? t("exportDialog.cancelling")
+								: t("exportDialog.cancel")}
 					</button>
 					<button
 						type="button"
@@ -827,16 +899,37 @@ function ProgressBlock({
 		return (
 			<div
 				style={{
-					padding: "16px",
+					padding: "14px 16px",
 					border: "1px solid var(--brand)",
 					borderRadius: 10,
 					background: "var(--success-soft)",
 					color: "var(--fg-2)",
 					font: "500 12px var(--font-body)",
+					display: "flex",
+					alignItems: "center",
+					justifyContent: "space-between",
+					gap: 12,
 				}}
 			>
-				{t("exportDialog.savedTo")}{" "}
-				<span style={{ fontFamily: "var(--font-mono)" }}>{savedPath}</span>
+				<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+					{t("exportDialog.savedTo")}{" "}
+					<span style={{ fontFamily: "var(--font-mono)" }}>{savedPath}</span>
+				</div>
+				{savedPath ? (
+					<button
+						type="button"
+						className={`${styles.btn} ${styles.btnSecondary}`}
+						style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6 }}
+						onClick={() => {
+							void window.electronAPI?.revealInFolder?.(savedPath).catch((err) => {
+								console.warn("[export] failed to reveal the file in its folder:", err);
+							});
+						}}
+					>
+						<FolderOpen size={13} />
+						{t("exportDialog.showInFolder")}
+					</button>
+				) : null}
 			</div>
 		);
 	}

@@ -262,6 +262,11 @@ pub struct SceneAnnotation {
     /// Ordre de peinture ; l'app envoie déjà la liste triée croissante.
     #[serde(default)]
     pub z_index: i32,
+    /// When true, anchor the annotation inside the zoomed screen content (`s_dst` + `cut`)
+    /// instead of the static unzoomed screen box (`s_ann`), so redaction mosaics stay locked
+    /// onto the underlying pixels during zoom/pan.
+    #[serde(default)]
+    pub follow_zoom: bool,
     #[serde(default)]
     pub text: Option<SceneAnnotationText>,
     #[serde(default)]
@@ -314,6 +319,12 @@ pub struct SceneAnnotationBlur {
     pub color: String,
     pub intensity: f32,
     pub block_size: f32,
+    /// Optional rounded-corner radius as a fraction of the screen's shorter side (0 = sharp).
+    #[serde(default)]
+    pub border_radius_frac: f32,
+    /// Optional tint mix factor (0..1). When omitted, keeps legacy behaviour (0.5 for mosaic, 0 for blur).
+    #[serde(default)]
+    pub tint_alpha: Option<f32>,
     /// Fractions du rect écran, même espace que le rect.
     #[serde(default)]
     pub freehand_points: Option<Vec<SceneAnnotationPoint>>,
@@ -424,6 +435,32 @@ pub struct SceneCrop {
     pub height: f32,
 }
 
+/// Une région de tilt 3D indépendante (rotation X/Y/Z en degrés + scale/translate optionnels).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SceneTilt3DRegion {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    #[serde(default)]
+    pub rotation_x: f32,
+    #[serde(default)]
+    pub rotation_y: f32,
+    #[serde(default)]
+    pub rotation_z: f32,
+    #[serde(default = "default_tilt_scale")]
+    pub scale: f32,
+    #[serde(default)]
+    pub translate_x: f32,
+    #[serde(default)]
+    pub translate_y: f32,
+    #[serde(default)]
+    pub clip_index: Option<usize>,
+}
+
+fn default_tilt_scale() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneOutput {
@@ -451,6 +488,9 @@ pub struct Scene {
     /// `#[serde(default)]` : champ ajouté après coup, absent des JSON de test existants.
     #[serde(default)]
     pub camera_fullscreen_regions: Vec<SceneCameraFullscreenRegion>,
+    /// Independent 3D tilt regions (rotationX/Y/Z + optional scale/translate).
+    #[serde(default)]
+    pub tilt3d_regions: Vec<SceneTilt3DRegion>,
     pub cursor: SceneCursor,
     /// Crop écran par clip, dans le même ordre que `clips` (`cropByClip` côté TS).
     #[serde(default)]
@@ -489,6 +529,10 @@ impl Scene {
         });
         scene.camera_fullscreen_regions.retain(|region| {
             belongs(region.clip_index, region.start_sec, region.end_sec)
+        });
+        scene.tilt3d_regions.retain(|region| {
+            let overlaps_window = region.end_sec + 2.0 > source_start_sec && region.start_sec < source_end_sec;
+            overlaps_window && region.clip_index.map(|i| i == clip_index).unwrap_or(true)
         });
         scene.annotations.retain(|annotation| {
             belongs(annotation.clip_index, annotation.start_sec, annotation.end_sec)

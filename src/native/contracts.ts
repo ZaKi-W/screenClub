@@ -765,6 +765,12 @@ export type NativeBridgeRequest =
 				params?: CompositorExportGifParams;
 			};
 			requestId?: string;
+	  }
+	| {
+			domain: "compositor";
+			action: "cancelExport";
+			payload?: Record<string, never>;
+			requestId?: string;
 	  };
 
 export type NativeBridgeEventName =

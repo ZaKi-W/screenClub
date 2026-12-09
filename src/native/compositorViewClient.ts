@@ -161,3 +161,11 @@ export function exportGifNative(
 		payload: { clips, outPath, sceneJson, params },
 	});
 }
+
+/** Cooperatively cancel any active native MP4 or GIF export. */
+export function cancelExportNative(): Promise<{ cancelled: boolean }> {
+	return requireNativeBridgeData<{ cancelled: boolean }>({
+		domain: "compositor",
+		action: "cancelExport",
+	});
+}

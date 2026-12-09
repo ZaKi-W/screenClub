@@ -805,9 +805,11 @@ pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
         // dans le même référentiel source que le PTS du décodeur écran.
         let empty_zoom: Vec<crate::scene::SceneZoomRegion> = Vec::new();
         let empty_cam: Vec<crate::scene::SceneCameraFullscreenRegion> = Vec::new();
+        let empty_tilt: Vec<crate::scene::SceneTilt3DRegion> = Vec::new();
         let zoom_regions = scene.map(|s| &s.zoom_regions).unwrap_or(&empty_zoom);
         let cam_regions =
             scene.map(|s| &s.camera_fullscreen_regions).unwrap_or(&empty_cam);
+        let tilt3d_regions = scene.map(|s| &s.tilt3d_regions).unwrap_or(&empty_tilt);
         let webcam_reactive = scene.map(|s| s.layout.webcam_reactive_zoom).unwrap_or(false);
         let source_t = input.timeline_t_override.unwrap_or(frame / FPS);
         let source_t_prev = source_t - 1.0 / FPS;
@@ -845,6 +847,14 @@ pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
                 + (zs.focus[1] - zs_p.focus[1]).powi(2))
             .sqrt();
         }
+        let tilt3d_state = crate::regions::tilt3d_state_at(
+            tilt3d_regions,
+            source_t,
+            screen_animation_style,
+        );
+        zoom_rotation[0] += tilt3d_state.rotation[0];
+        zoom_rotation[1] += tilt3d_state.rotation[1];
+        zoom_rotation[2] += tilt3d_state.rotation[2];
         // Screen Studio exposes separate blur controls for zooming and for moving the screen
         // while already zoomed. Select by the actual camera velocity for this output frame:
         // scale motion wins while entering/leaving a zoom; pure focus motion uses the pan value.
@@ -1023,7 +1033,17 @@ pub fn plan_frame(input: &FrameGeometryInput) -> FrameGeometry {
         let cut_ref = cover(screen_source_rect(u_max, v_max, active_crop, p.zoom, p.focus));
         let cut_ref_prev = cover(screen_source_rect(u_max, v_max, active_crop, pp.zoom, p.focus));
         let cut = cover(screen_source_rect(u_max, v_max, active_crop, 1.0, p.focus));
-        let s_dst = remap_box(s_base, cut_ref, cut);
+        let mut s_dst = remap_box(s_base, cut_ref, cut);
+        if (tilt3d_state.scale - 1.0).abs() > 1e-4
+            || tilt3d_state.translate[0].abs() > 1e-4
+            || tilt3d_state.translate[1].abs() > 1e-4
+        {
+            let cx = s_dst[0] + s_dst[2] * 0.5 + (tilt3d_state.translate[0] / 100.0) * s_dst[2];
+            let cy = s_dst[1] + s_dst[3] * 0.5 + (tilt3d_state.translate[1] / 100.0) * s_dst[3];
+            let nw = s_dst[2] * tilt3d_state.scale;
+            let nh = s_dst[3] * tilt3d_state.scale;
+            s_dst = [cx - nw * 0.5, cy - nh * 0.5, nw, nh];
+        }
         let s_dst_prev = remap_box(s_base_prev, cut_ref_prev, cut);
         // le padding n'affecte QUE l'écran (la quantité de fond révélée). La webcam reste ancrée
         // en bas-droite à sa marge fixe, quelle que soit la valeur de padding (pas de scale_frame)

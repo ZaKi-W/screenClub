@@ -8,6 +8,8 @@ import type {
 	ExportQuality,
 	ExportResolution,
 	ExportVideoCodec,
+	GifFrameRate,
+	GifSizePreset,
 } from "@/lib/exporter";
 import { type AspectRatio, isAspectRatio } from "@/utils/aspectRatioUtils";
 
@@ -30,6 +32,12 @@ export interface UserPreferences {
 	exportFrameRate: 24 | 30 | 60;
 	/** Remembered MP4 codec (kept in advanced settings) */
 	exportCodec: ExportVideoCodec;
+	/** Remembered GIF export frame rate */
+	exportGifFrameRate: GifFrameRate;
+	/** Remembered GIF export size preset */
+	exportGifSize: GifSizePreset;
+	/** Remembered GIF export loop toggle */
+	exportGifLoop: boolean;
 	/** Folder used for the most recent successful export, if any */
 	exportFolder: string | null;
 	/** Folder of the most recently opened project, if any */
@@ -53,6 +61,9 @@ export const DEFAULT_PREFS: UserPreferences = {
 	exportCompression: "studio",
 	exportFrameRate: 60,
 	exportCodec: "h264",
+	exportGifFrameRate: 15,
+	exportGifSize: "medium",
+	exportGifLoop: true,
 	exportFolder: null,
 	projectFolder: null,
 	trayLayout: "horizontal",
@@ -121,6 +132,21 @@ export function loadUserPreferences(): UserPreferences {
 			raw.exportCodec === "h264" || raw.exportCodec === "h265"
 				? raw.exportCodec
 				: DEFAULT_PREFS.exportCodec,
+		exportGifFrameRate:
+			raw.exportGifFrameRate === 15 ||
+			raw.exportGifFrameRate === 20 ||
+			raw.exportGifFrameRate === 25 ||
+			raw.exportGifFrameRate === 30
+				? raw.exportGifFrameRate
+				: DEFAULT_PREFS.exportGifFrameRate,
+		exportGifSize:
+			raw.exportGifSize === "medium" ||
+			raw.exportGifSize === "large" ||
+			raw.exportGifSize === "original"
+				? raw.exportGifSize
+				: DEFAULT_PREFS.exportGifSize,
+		exportGifLoop:
+			typeof raw.exportGifLoop === "boolean" ? raw.exportGifLoop : DEFAULT_PREFS.exportGifLoop,
 		exportFolder:
 			typeof raw.exportFolder === "string" && raw.exportFolder.length > 0
 				? raw.exportFolder

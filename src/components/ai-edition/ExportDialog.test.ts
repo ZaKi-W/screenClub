@@ -10,6 +10,9 @@ import {
 	type AxcutDocument,
 	axcutSchemaVersion,
 } from "@/lib/ai-edition/schema";
+import { calculateSpeedAdjustedDurationSec } from "@/lib/ai-edition/timeline/speed";
+import { buildSceneDescription } from "@/native/sceneDescription";
+import { sanitizeExportFileName } from "./ExportDialog";
 
 function asset(p: Partial<AxcutAsset> & Pick<AxcutAsset, "id">): AxcutAsset {
 	return {
@@ -153,5 +156,154 @@ describe("collectUsedAssetDims", () => {
 		expect(collectUsedAssetDims(doc([used, unused], clips), {})).toEqual([
 			{ width: 1920, height: 1080 },
 		]);
+	});
+});
+
+describe("sanitizeExportFileName", () => {
+	it("preserves Chinese and other Unicode project titles", () => {
+		expect(sanitizeExportFileName("产品演示 v2", "mp4")).toBe("产品演示 v2.mp4");
+		expect(sanitizeExportFileName("デモ動画", "gif")).toBe("デモ動画.gif");
+	});
+
+	it("strips filesystem-forbidden characters and falls back when empty", () => {
+		expect(sanitizeExportFileName("demo: part 1/2?", "mp4")).toBe("demo_ part 1_2.mp4");
+		expect(sanitizeExportFileName("   ...///   ", "mp4")).toBe("export.mp4");
+	});
+});
+
+describe("calculateSpeedAdjustedDurationSec", () => {
+	it("scales sped-up and slowed-down spans accurately across clips", () => {
+		const clips = [
+			{ sourceStartSec: 0, sourceEndSec: 10 },
+			{ sourceStartSec: 0, sourceEndSec: 8 },
+		];
+		const speeds = [
+			// Clip 0: [2, 6] at 2x -> 4s becomes 2s; total for clip 0 = 6 + 2 = 8s
+			{ startSec: 2, endSec: 6, speed: 2, clipIndex: 0 },
+			// Clip 1: [0, 4] at 0.5x -> 4s becomes 8s; total for clip 1 = 8 + 4 = 12s
+			{ startSec: 0, endSec: 4, speed: 0.5, clipIndex: 1 },
+		];
+		expect(calculateSpeedAdjustedDurationSec(clips, speeds)).toBeCloseTo(20, 6);
+	});
+});
+
+describe("buildSceneDescription mosaic export", () => {
+	it("projects mosaicRegions (pixelate, blur, solid) into native SceneAnnotations", () => {
+		const a = asset({ id: "a1", video: { codec: "h264", width: 1920, height: 1080, fps: 30 } });
+		const baseDoc = doc([a], [clip({ id: "c1", assetId: "a1" })]);
+		baseDoc.legacyEditor = {
+			mosaicRegions: [
+				{
+					id: "m1",
+					startMs: 1000,
+					endMs: 3000,
+					x: 10,
+					y: 20,
+					width: 30,
+					height: 25,
+					style: "pixelate",
+					shape: "rectangle",
+					intensity: 16,
+					borderRadius: 0,
+					color: "#000000",
+					followZoom: true,
+				},
+				{
+					id: "m2",
+					startMs: 4000,
+					endMs: 6000,
+					x: 50,
+					y: 50,
+					width: 20,
+					height: 20,
+					style: "blur",
+					shape: "ellipse",
+					intensity: 24,
+					borderRadius: 0,
+					color: "#000000",
+					followZoom: true,
+				},
+				{
+					id: "m3",
+					startMs: 6000,
+					endMs: 8000,
+					x: 0,
+					y: 0,
+					width: 40,
+					height: 15,
+					style: "solid",
+					shape: "rounded",
+					intensity: 12,
+					borderRadius: 8,
+					color: "#111827",
+					followZoom: true,
+				},
+			],
+		};
+
+		const scene = buildSceneDescription(baseDoc);
+		expect(scene.annotations).toHaveLength(3);
+		expect(scene.annotations[0]).toMatchObject({
+			kind: "blur",
+			startSec: 1,
+			endSec: 3,
+			x: 0.1,
+			y: 0.2,
+			w: 0.3,
+			h: 0.25,
+			zIndex: -100,
+			followZoom: true,
+			blur: { style: "mosaic", shape: "rectangle", blockSize: 32, tintAlpha: 0 },
+		});
+		expect(scene.annotations[1]).toMatchObject({
+			kind: "blur",
+			startSec: 4,
+			endSec: 6,
+			zIndex: -99,
+			followZoom: true,
+			blur: { style: "blur", shape: "oval", intensity: 96, tintAlpha: 0.06 },
+		});
+		expect(scene.annotations[2]).toMatchObject({
+			kind: "text",
+			startSec: 6,
+			endSec: 8,
+			text: { backgroundColor: "#111827", color: "transparent" },
+		});
+	});
+});
+
+describe("buildSceneDescription tilt3D export", () => {
+	it("projects tilt3DRegions into native tilt3dRegions with normalized scale and translation", () => {
+		const a = asset({ id: "a1", video: { codec: "h264", width: 1920, height: 1080, fps: 30 } });
+		const baseDoc = doc([a], [clip({ id: "c1", assetId: "a1" })]);
+		baseDoc.legacyEditor = {
+			tilt3DRegions: [
+				{
+					id: "t1",
+					startMs: 2000,
+					endMs: 5000,
+					preset: "iso",
+					rotationX: -12,
+					rotationY: -20,
+					rotationZ: -2,
+					scale: 1.25,
+					translateX: 5,
+					translateY: -3,
+				},
+			],
+		};
+
+		const scene = buildSceneDescription(baseDoc);
+		expect(scene.tilt3dRegions).toHaveLength(1);
+		expect(scene.tilt3dRegions[0]).toMatchObject({
+			startSec: 2,
+			endSec: 5,
+			rotationX: -12,
+			rotationY: -20,
+			rotationZ: -2,
+			scale: 1.25,
+			translateX: 5,
+			translateY: -3,
+		});
 	});
 });

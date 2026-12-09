@@ -183,6 +183,8 @@ export interface CompositorViewAddon {
 		params?: GifParamsInput,
 		onProgress?: (frames: number) => void,
 	): Promise<GifExportStats>;
+	/** Cooperatively cancel an active `exportMulti` or `exportGif` job. */
+	cancelExport?(): void;
 
 	/** Stream-copy `inputPath` to `outputPath` through the matroska muxer, rebuilding the
 	 *  container (real `Duration` computed from the packet timestamps, plus `Cues` and
