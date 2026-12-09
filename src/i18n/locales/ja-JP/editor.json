@@ -210,7 +210,9 @@
 		"exportedVideoOf": "の動画を書き出しました。所要時間:",
 		"nothingToExport": "書き出す内容がありません — タイムラインが空です。",
 		"cancelling": "キャンセル中…",
-		"exportCancelled": "エクスポートをキャンセルしました"
+		"exportCancelled": "エクスポートをキャンセルしました",
+		"resolutionOriginal": "オリジナル",
+		"elapsedTime": "書き出し時間 {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "フォーカスポイントをリセット",

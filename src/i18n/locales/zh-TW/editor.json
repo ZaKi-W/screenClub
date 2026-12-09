@@ -173,7 +173,7 @@
 		"title": "匯出",
 		"subtitle": "將時間軸轉譯為檔案",
 		"addVideoBeforeExporting": "匯出前請先新增影片。",
-		"quality": "畫質",
+		"quality": "壓縮品質",
 		"compressionStudio": "工作室品質",
 		"compressionSocialMedia": "社群媒體",
 		"compressionWeb": "網頁",
@@ -183,7 +183,7 @@
 		"codec": "編碼格式",
 		"codecBestCompatibility": "相容性最佳",
 		"codecMaySupportVary": "並非所有系統編碼器都支援",
-		"size": "尺寸",
+		"size": "解析度",
 		"loopGif": "循環播放 GIF",
 		"loopOn": "循環開啟",
 		"loopOff": "循環關閉",
@@ -210,7 +210,9 @@
 		"exportedVideoOf": "的影片已匯出，耗時",
 		"nothingToExport": "沒有可匯出的內容 — 時間軸為空。",
 		"cancelling": "正在取消…",
-		"exportCancelled": "已取消匯出"
+		"exportCancelled": "已取消匯出",
+		"resolutionOriginal": "原畫",
+		"elapsedTime": "匯出耗時 {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "重設焦點",

@@ -173,7 +173,7 @@
 		"title": "导出",
 		"subtitle": "将时间轴渲染为文件",
 		"addVideoBeforeExporting": "导出前请先添加视频。",
-		"quality": "画质",
+		"quality": "压缩质量",
 		"compressionStudio": "工作室质量",
 		"compressionSocialMedia": "社交媒体",
 		"compressionWeb": "网页",
@@ -183,7 +183,7 @@
 		"codec": "编码格式",
 		"codecBestCompatibility": "兼容性最佳",
 		"codecMaySupportVary": "并非所有系统编码器都支持",
-		"size": "尺寸",
+		"size": "分辨率",
 		"loopGif": "循环播放 GIF",
 		"loopOn": "循环已开启",
 		"loopOff": "循环已关闭",
@@ -210,7 +210,9 @@
 		"exportedVideoOf": "的视频已导出，用时",
 		"nothingToExport": "没有可导出的内容 — 时间轴为空。",
 		"cancelling": "正在取消…",
-		"exportCancelled": "已取消导出"
+		"exportCancelled": "已取消导出",
+		"resolutionOriginal": "原画",
+		"elapsedTime": "导出用时 {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "重置焦点",

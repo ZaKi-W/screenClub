@@ -30,8 +30,8 @@ export interface VideoFrameData {
 
 export type ExportQuality = "medium" | "good" | "source";
 
-/** Screen Studio-style output tiers. The short side follows the project aspect ratio. */
-export type ExportResolution = "720p" | "1080p" | "4k";
+/** Screen Studio-style output tiers. The short side follows the project aspect ratio, while `source` matches the recording resolution. */
+export type ExportResolution = "720p" | "1080p" | "1440p" | "4k" | "source";
 
 /** Purpose-based compression presets; separate from output resolution. */
 export type ExportCompressionPreset = "studio" | "social" | "web" | "web-low";

@@ -173,7 +173,7 @@
 		"title": "Export",
 		"subtitle": "Render the timeline to a file",
 		"addVideoBeforeExporting": "Add a video before exporting.",
-		"quality": "Quality",
+		"quality": "Compression",
 		"compressionStudio": "Studio",
 		"compressionSocialMedia": "Social Media",
 		"compressionWeb": "Web",
@@ -183,7 +183,7 @@
 		"codec": "Codec",
 		"codecBestCompatibility": "Best compatibility",
 		"codecMaySupportVary": "May not be supported by every system encoder",
-		"size": "Size",
+		"size": "Resolution",
 		"loopGif": "Loop GIF",
 		"loopOn": "Loop on",
 		"loopOff": "Loop off",
@@ -210,7 +210,9 @@
 		"qualityUpscaleWarning": "Upscale",
 		"nothingToExport": "Nothing to export — the timeline is empty.",
 		"cancelling": "Cancelling…",
-		"exportCancelled": "Export cancelled"
+		"exportCancelled": "Export cancelled",
+		"resolutionOriginal": "Original",
+		"elapsedTime": "Completed in {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "Reset focus point",

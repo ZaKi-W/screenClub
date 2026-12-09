@@ -32,6 +32,7 @@ export function wouldUpscale(output: Dims, source: Dims): boolean {
 
 const MEDIUM_SHORT_SIDE = 720;
 const HIGH_SHORT_SIDE = 1080;
+const QHD_SHORT_SIDE = 1440;
 const FOUR_K_SHORT_SIDE = 2160;
 
 function even(value: number) {
@@ -144,19 +145,33 @@ export function calculatePresetMp4ExportSettings({
 	compression,
 	fps,
 	aspectRatioValue,
+	sourceWidth,
+	sourceHeight,
 }: {
 	resolution: ExportResolution;
 	compression: ExportCompressionPreset;
 	fps: 24 | 30 | 60;
 	aspectRatioValue: number;
+	sourceWidth?: number;
+	sourceHeight?: number;
 }): Mp4ExportSettings {
-	const shortSide =
-		resolution === "720p"
-			? MEDIUM_SHORT_SIDE
-			: resolution === "1080p"
-				? HIGH_SHORT_SIDE
-				: FOUR_K_SHORT_SIDE;
-	const dimensions = calculateDimensionsForShortSide(shortSide, aspectRatioValue);
+	const dimensions =
+		resolution === "source" &&
+		sourceWidth !== undefined &&
+		sourceHeight !== undefined &&
+		sourceWidth > 0 &&
+		sourceHeight > 0
+			? calculateSourceDimensions(sourceWidth, sourceHeight, aspectRatioValue)
+			: calculateDimensionsForShortSide(
+					resolution === "720p"
+						? MEDIUM_SHORT_SIDE
+						: resolution === "1440p"
+							? QHD_SHORT_SIDE
+							: resolution === "4k"
+								? FOUR_K_SHORT_SIDE
+								: HIGH_SHORT_SIDE,
+					aspectRatioValue,
+				);
 	const pixelScale = (dimensions.width * dimensions.height) / (1920 * 1080);
 	const frameRateScale = fps === 60 ? 1 : fps === 30 ? 0.75 : 0.65;
 	const bitrate = Math.max(

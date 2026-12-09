@@ -72,6 +72,22 @@ export function sanitizeExportFileName(
 	return `${cleaned || "export"}${ext}`;
 }
 
+/** Human-readable elapsed wall time for the export completion summary. */
+export function formatElapsedDuration(totalSeconds: number): string {
+	const safe = Math.max(0, totalSeconds);
+	if (safe < 60) {
+		return `${safe.toFixed(1)}s`;
+	}
+	const whole = Math.round(safe);
+	const h = Math.floor(whole / 3600);
+	const m = Math.floor((whole % 3600) / 60);
+	const s = whole % 60;
+	if (h > 0) {
+		return `${h}h ${m}m ${s}s`;
+	}
+	return `${m}m ${s}s`;
+}
+
 /** hh:mm:ss (always shows hours, unlike the shared mm:ss `formatTimePadded`) — exports can run
  *  past an hour on either axis (video duration or render wall-time). */
 function formatHms(totalSeconds: number): string {
@@ -118,11 +134,22 @@ function buildNativeClipList(document: AxcutDocument): CompositorClipInput[] {
 	});
 }
 
-const RESOLUTION_OPTIONS: Array<{ value: ExportResolution; label: string }> = [
+const RESOLUTION_OPTIONS: Array<{
+	value: ExportResolution;
+	label?: string;
+	labelKey?: string;
+}> = [
 	{ value: "720p", label: "720p" },
 	{ value: "1080p", label: "1080p" },
+	{ value: "1440p", label: "2K" },
 	{ value: "4k", label: "4K" },
+	{ value: "source", labelKey: "exportDialog.resolutionOriginal" },
 ];
+
+function formatBitrateMbps(bitrate: number): string {
+	const mbps = bitrate / 1_000_000;
+	return `${mbps >= 10 ? Math.round(mbps) : mbps.toFixed(1)} Mbps`;
+}
 
 const COMPRESSION_OPTIONS: Array<{ value: ExportCompressionPreset; labelKey: string }> = [
 	{ value: "studio", labelKey: "exportDialog.compressionStudio" },
@@ -162,6 +189,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 	const [progress, setProgress] = useState<ExportProgress | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [savedPath, setSavedPath] = useState<string | null>(null);
+	const [elapsedSec, setElapsedSec] = useState<number | null>(null);
 	const [cancelling, setCancelling] = useState(false);
 
 	// (Old behavior: the native compositor overlay used to be a top-level OS window outside the
@@ -233,12 +261,17 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 		return { width: even(tierDims.width), height: even(tierDims.height) };
 	};
 
-	const tierOutputDims = (value: ExportResolution = resolution) =>
+	const tierOutputDims = (
+		value: ExportResolution = resolution,
+		compressionOverride: ExportCompressionPreset = compression,
+	) =>
 		calculatePresetMp4ExportSettings({
 			resolution: value,
-			compression,
+			compression: compressionOverride,
 			fps,
 			aspectRatioValue: EXPORT_ASPECT,
+			sourceWidth: smallestSource?.width,
+			sourceHeight: smallestSource?.height,
 		});
 	const selectedMp4Settings = tierOutputDims();
 	const gifSourceDims = useMemo(
@@ -307,6 +340,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 		setError(null);
 		setProgress(null);
 		setSavedPath(null);
+		setElapsedSec(null);
 		setCancelling(false);
 
 		let pickedPath: string | undefined;
@@ -387,6 +421,11 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 				finishFailure = null;
 				finishCancellation = null;
 				setSavedPath(pickedPath);
+				const wallSec =
+					Number.isFinite(stats.wallS) && stats.wallS >= 0
+						? stats.wallS
+						: (Date.now() - startedAt) / 1000;
+				setElapsedSec(wallSec);
 				setPhase("done");
 				toast.success(t("exportDialog.exportedVideo"), {
 					description: `${pickedPath} · ${formatHms(stats.videoDurationS)} ${t("exportDialog.exportedVideoOf")} ${formatHms(stats.wallS)}`,
@@ -484,7 +523,13 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 						>
 							{t("exportDialog.size")}
 						</div>
-						<div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+						<div
+							style={{
+								display: "grid",
+								gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+								gap: 6,
+							}}
+						>
 							{RESOLUTION_OPTIONS.map((option) => (
 								<button
 									type="button"
@@ -497,8 +542,10 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 									style={{
 										display: "flex",
 										flexDirection: "column",
+										alignItems: "center",
+										textAlign: "center",
 										gap: 2,
-										padding: "10px 12px",
+										padding: "10px 6px",
 										border: `1px solid ${resolution === option.value ? "var(--accent)" : "var(--border)"}`,
 										borderRadius: 10,
 										background:
@@ -508,14 +555,19 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 										font: "500 13px/1 var(--font-body)",
 									}}
 								>
-									<span style={{ color: "var(--fg)", fontWeight: 600 }}>{option.label}</span>
+									<span style={{ color: "var(--fg)", fontWeight: 600 }}>
+										{option.labelKey ? t(option.labelKey) : option.label}
+									</span>
 									{(() => {
 										const dims = tierOutputDims(option.value);
-										const isUpscale = smallestSource !== null && wouldUpscale(dims, smallestSource);
+										const isUpscale =
+											option.value !== "source" &&
+											smallestSource !== null &&
+											wouldUpscale(dims, smallestSource);
 										return (
 											<span
 												style={{
-													font: "500 11px var(--font-body)",
+													font: "500 10.5px/1.2 var(--font-body)",
 													color: isUpscale ? "var(--warn)" : "var(--muted)",
 												}}
 											>
@@ -541,20 +593,41 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 							{t("exportDialog.quality")}
 						</div>
 						<div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
-							{COMPRESSION_OPTIONS.map((option) => (
-								<button
-									type="button"
-									key={option.value}
-									disabled={isBusy}
-									onClick={() => {
-										setCompression(option.value);
-										saveUserPreferences({ exportCompression: option.value });
-									}}
-									style={segStyle(compression === option.value)}
-								>
-									{t(option.labelKey)}
-								</button>
-							))}
+							{COMPRESSION_OPTIONS.map((option) => {
+								const optionBitrate = tierOutputDims(resolution, option.value).bitrate;
+								const active = compression === option.value;
+								return (
+									<button
+										type="button"
+										key={option.value}
+										disabled={isBusy}
+										onClick={() => {
+											setCompression(option.value);
+											saveUserPreferences({ exportCompression: option.value });
+										}}
+										style={{
+											...segStyle(active),
+											height: "auto",
+											padding: "8px 6px",
+											display: "flex",
+											flexDirection: "column",
+											alignItems: "center",
+											justifyContent: "center",
+											gap: 2,
+										}}
+									>
+										<span>{t(option.labelKey)}</span>
+										<span
+											style={{
+												font: "500 10.5px/1 var(--font-body)",
+												opacity: active ? 0.8 : 0.65,
+											}}
+										>
+											{formatBitrateMbps(optionBitrate)}
+										</span>
+									</button>
+								);
+							})}
 						</div>
 						<div
 							style={{
@@ -753,6 +826,7 @@ export function ExportDialog({ open, onClose, document }: ExportDialogProps) {
 					error={error}
 					pct={pct}
 					savedPath={savedPath}
+					elapsedSec={elapsedSec}
 				/>
 
 				{cpuCompositor && phase !== "done" && (
@@ -870,12 +944,14 @@ function ProgressBlock({
 	error,
 	pct,
 	savedPath,
+	elapsedSec,
 }: {
 	phase: Phase;
 	progress: ExportProgress | null;
 	error: string | null;
 	pct: number;
 	savedPath: string | null;
+	elapsedSec: number | null;
 }) {
 	const t = useScopedT("editor");
 	if (phase === "idle" || phase === "configuring") {
@@ -911,9 +987,21 @@ function ProgressBlock({
 					gap: 12,
 				}}
 			>
-				<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-					{t("exportDialog.savedTo")}{" "}
-					<span style={{ fontFamily: "var(--font-mono)" }}>{savedPath}</span>
+				<div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+					<div style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+						{t("exportDialog.savedTo")}{" "}
+						<span style={{ fontFamily: "var(--font-mono)" }}>{savedPath}</span>
+					</div>
+					{elapsedSec !== null ? (
+						<div
+							style={{
+								font: "500 11px/1.2 var(--font-mono)",
+								color: "var(--muted)",
+							}}
+						>
+							{t("exportDialog.elapsedTime", { duration: formatElapsedDuration(elapsedSec) })}
+						</div>
+					) : null}
 				</div>
 				{savedPath ? (
 					<button

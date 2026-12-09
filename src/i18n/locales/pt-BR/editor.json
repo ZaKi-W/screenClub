@@ -210,7 +210,9 @@
 		"exportedVideoOf": "de vídeo exportado em",
 		"nothingToExport": "Nada para exportar — a linha do tempo está vazia.",
 		"cancelling": "Cancelando…",
-		"exportCancelled": "Exportação cancelada"
+		"exportCancelled": "Exportação cancelada",
+		"resolutionOriginal": "Original",
+		"elapsedTime": "Concluído em {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "Redefinir ponto de foco",

@@ -210,7 +210,9 @@
 		"qualityUpscaleWarning": "Upscaling",
 		"nothingToExport": "Rien à exporter — la timeline est vide.",
 		"cancelling": "Annulation…",
-		"exportCancelled": "Exportation annulée"
+		"exportCancelled": "Exportation annulée",
+		"resolutionOriginal": "Original",
+		"elapsedTime": "Terminé en {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "Réinitialiser le point de focus",

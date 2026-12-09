@@ -210,7 +210,9 @@
 		"exportedVideoOf": "video şu sürede dışa aktarıldı:",
 		"nothingToExport": "Dışa aktarılacak bir şey yok — zaman çizelgesi boş.",
 		"cancelling": "İptal ediliyor…",
-		"exportCancelled": "Dışa aktarma iptal edildi"
+		"exportCancelled": "Dışa aktarma iptal edildi",
+		"resolutionOriginal": "Orijinal",
+		"elapsedTime": "{{duration}} içinde tamamlandı"
 	},
 	"inspector": {
 		"resetFocusPoint": "Odak noktasını sıfırla",
