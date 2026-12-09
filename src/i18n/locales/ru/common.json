@@ -32,9 +32,9 @@
 		"zoomOut": "Уменьшить",
 		"toggleFullScreen": "Полноэкранный режим",
 		"recordingStatus": "Запись: {{source}}",
-		"about": "О ScreenClub",
+		"about": "О ZakiStudio",
 		"services": "Сервисы",
-		"hide": "Скрыть ScreenClub",
+		"hide": "Скрыть ZakiStudio",
 		"hideOthers": "Скрыть остальные",
 		"unhide": "Показать все"
 	},

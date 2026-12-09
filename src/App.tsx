@@ -183,7 +183,7 @@ export default function App() {
 				return (
 					<div>
 						<div className="w-full h-full bg-background text-foreground">
-							<h1>ScreenClub</h1>
+							<h1>ZakiStudio</h1>
 						</div>
 					</div>
 				);

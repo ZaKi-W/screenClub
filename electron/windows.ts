@@ -811,7 +811,7 @@ export function createEditorWindow(query: Record<string, string> = {}): BrowserW
 		resizable: true,
 		alwaysOnTop: false,
 		skipTaskbar: false,
-		title: "ScreenClub",
+		title: "ZakiStudio",
 		backgroundColor: "#000000",
 		show: false, // shown via ready-to-show to avoid white flash on first load
 		webPreferences: {
@@ -978,7 +978,7 @@ export function createNotesWindow(): BrowserWindow {
 		minHeight: 400,
 		maxWidth: 640,
 		maxHeight: 720,
-		title: "ScreenClub - Notes",
+		title: "ZakiStudio - Notes",
 		backgroundColor: "#000000",
 		resizable: true,
 		alwaysOnTop: true,

@@ -78,12 +78,12 @@
 	"permissions": {
 		"screenRecording": {
 			"title": "A permissão de gravação de tela é necessária",
-			"detail": "Permita que o ScreenClub grave a tela nos Ajustes do Sistema do macOS, depois volte e escolha uma tela ou janela.",
+			"detail": "Permita que o ZakiStudio grave a tela nos Ajustes do Sistema do macOS, depois volte e escolha uma tela ou janela.",
 			"openSettings": "Abrir Ajustes do Sistema"
 		},
 		"accessibility": {
 			"title": "O cursor editável requer acesso à Acessibilidade",
-			"detail": "Permita o ScreenClub em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e pressione gravar novamente.",
+			"detail": "Permita o ZakiStudio em Ajustes do Sistema → Privacidade e Segurança → Acessibilidade e pressione gravar novamente.",
 			"missingHelper": "O auxiliar do cursor não foi encontrado. Recompile o auxiliar nativo do macOS ou use o cursor do sistema.",
 			"openSettings": "Abrir ajustes de Acessibilidade"
 		}
@@ -92,12 +92,12 @@
 		"saveGif": "Salvar GIF Exportado",
 		"saveVideo": "Salvar Vídeo Exportado",
 		"selectVideo": "Selecionar Arquivo de Vídeo",
-		"saveProject": "Salvar Projeto ScreenClub",
-		"openProject": "Abrir Projeto ScreenClub",
+		"saveProject": "Salvar Projeto ZakiStudio",
+		"openProject": "Abrir Projeto ZakiStudio",
 		"gifImage": "Imagem GIF",
 		"mp4Video": "Vídeo MP4",
 		"videoFiles": "Arquivos de Vídeo",
-		"openscreenProject": "Projeto ScreenClub",
+		"openscreenProject": "Projeto ZakiStudio",
 		"allFiles": "Todos os Arquivos"
 	}
 }

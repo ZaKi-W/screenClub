@@ -188,7 +188,7 @@ function setupApplicationMenu() {
 			submenu: [
 				{
 					role: "about",
-					label: mainT("common", "actions.about") || "About ScreenClub",
+					label: mainT("common", "actions.about") || "About ZakiStudio",
 				},
 				{ type: "separator" },
 				{
@@ -198,7 +198,7 @@ function setupApplicationMenu() {
 				{ type: "separator" },
 				{
 					role: "hide",
-					label: mainT("common", "actions.hide") || "Hide ScreenClub",
+					label: mainT("common", "actions.hide") || "Hide ZakiStudio",
 				},
 				{
 					role: "hideOthers",
@@ -356,7 +356,7 @@ function updateTrayMenu(recording: boolean = false) {
 		? mainT("common", "actions.recordingStatus", {
 				source: selectedSourceName,
 			}) || `Recording: ${selectedSourceName}`
-		: "ScreenClub";
+		: "ZakiStudio";
 	const menuTemplate = recording
 		? [
 				{

@@ -78,12 +78,12 @@
 	"permissions": {
 		"screenRecording": {
 			"title": "يلزم إذن تسجيل الشاشة",
-			"detail": "اسمح لـ ScreenClub بتسجيل الشاشة في إعدادات نظام macOS، ثم ارجع واختر شاشة أو نافذة.",
+			"detail": "اسمح لـ ZakiStudio بتسجيل الشاشة في إعدادات نظام macOS، ثم ارجع واختر شاشة أو نافذة.",
 			"openSettings": "فتح إعدادات النظام"
 		},
 		"accessibility": {
 			"title": "يلزم إذن تسهيلات الاستخدام للمؤشر القابل للتحرير",
-			"detail": "اسمح لـ ScreenClub في إعدادات النظام ← الخصوصية والأمان ← تسهيلات الاستخدام، ثم اضغط تسجيل مرة أخرى.",
+			"detail": "اسمح لـ ZakiStudio في إعدادات النظام ← الخصوصية والأمان ← تسهيلات الاستخدام، ثم اضغط تسجيل مرة أخرى.",
 			"missingHelper": "تعذر العثور على مساعد المؤشر في هذا الإصدار. أعد بناء مساعد macOS أو استخدم مؤشر النظام.",
 			"openSettings": "فتح إعدادات تسهيلات الاستخدام"
 		}
@@ -92,12 +92,12 @@
 		"saveGif": "حفظ GIF المصدر",
 		"saveVideo": "حفظ الفيديو المصدر",
 		"selectVideo": "حدد ملف فيديو",
-		"saveProject": "حفظ مشروع ScreenClub",
-		"openProject": "فتح مشروع ScreenClub",
+		"saveProject": "حفظ مشروع ZakiStudio",
+		"openProject": "فتح مشروع ZakiStudio",
 		"gifImage": "صورة GIF",
 		"mp4Video": "فيديو MP4",
 		"videoFiles": "ملفات فيديو",
-		"openscreenProject": "مشروع ScreenClub",
+		"openscreenProject": "مشروع ZakiStudio",
 		"allFiles": "جميع الملفات"
 	}
 }

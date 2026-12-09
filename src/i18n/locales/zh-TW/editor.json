@@ -43,7 +43,7 @@
 		"permissionDenied": "錄影權限被拒絕。請允許螢幕錄製。",
 		"cameraDisconnected": "網路攝影機已中斷連線。",
 		"cameraNotFound": "找不到攝影機。",
-		"accessibilityAllowAndRetry": "允許 ScreenClub 使用輔助使用權限，然後再次按下錄製以開始倒數。",
+		"accessibilityAllowAndRetry": "允許 ZakiStudio 使用輔助使用權限，然後再次按下錄製以開始倒數。",
 		"selectSource": "請選擇要錄製的來源"
 	},
 	"emptyState": {
@@ -280,7 +280,7 @@
 			"disclaimer": "你影片的轉錄文字會送到你選擇的提供者。在你連接之前不會分享任何內容。"
 		},
 		"authorUser": "你",
-		"authorAssistant": "ScreenClub",
+		"authorAssistant": "ZakiStudio",
 		"rewindToMessage": "倒轉至此訊息",
 		"copyMessage": "複製訊息",
 		"copiedToClipboard": "已複製到剪貼簿",
