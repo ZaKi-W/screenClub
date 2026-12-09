@@ -146,6 +146,8 @@ unsafe fn create_nv12_pixel_buffer(w: usize, h: usize) -> Result<CVPixelBufferRe
 /// Source de frames du backend « CPU-like » macOS. Mêmes champs que
 /// `cpu_frames_windows::CpuFrames`, à l'exception près que la cible d'upload est un
 /// `CVPixelBufferRef` (IOSurface-backed) plutôt qu'une `ID3D11Texture2D`.
+const PIXEL_BUFFER_RING_LEN: usize = 4;
+
 pub(crate) struct CpuFrames {
     /// Conserve le `MTLDevice` vivant pour la durée du `CpuFrames`. Le `Drop` de
     /// `metal::Device` fait le `release` ObjC ; pas de libération manuelle nécessaire.
@@ -153,12 +155,10 @@ pub(crate) struct CpuFrames {
     sws: *mut SwsContext,
     /// `(w, h, format source)` du contexte swscale courant. Reconstruit au changement.
     sws_key: (i32, i32, i32),
-    /// NV12 en mémoire système : la cible de swscale, la source du memcpy vers le
-    /// `CVPixelBufferRef` IOSurface-backed.
-    nv12: *mut AVFrame,
-    /// Le `CVPixelBufferRef` réutilisé à chaque frame — IOSurface-backed, consommé par
-    /// le `CVMetalTextureCache` du `Compositor` (cf. `compositor_macos`).
-    pixel_buffer: Option<CVPixelBufferRef>,
+    /// Ring de `CVPixelBufferRef` IOSurface-backed (4 slots) pour autoriser jusqu'à 3 frames
+    /// en vol dans le pipeline GPU asynchrone sans écraser un buffer en cours de lecture.
+    pixel_buffers: Vec<CVPixelBufferRef>,
+    ring_idx: usize,
     pixel_buffer_dims: (u32, u32),
     /// La frame remise au compositor. Ne possède aucun pixel : `data[0]` pointe le
     /// `CVPixelBufferRef` opaque (comme `data[0]` pointerait un `ID3D11Texture2D*` sur
@@ -169,8 +169,7 @@ pub(crate) struct CpuFrames {
 impl CpuFrames {
     pub(crate) fn new(gpu: &Gpu) -> Result<CpuFrames> {
         let present = unsafe { av_frame_alloc() };
-        let nv12 = unsafe { av_frame_alloc() };
-        if present.is_null() || nv12.is_null() {
+        if present.is_null() {
             bail!("av_frame_alloc (mac_frames)");
         }
         Ok(CpuFrames {
@@ -182,16 +181,15 @@ impl CpuFrames {
             },
             sws: ptr::null_mut(),
             sws_key: (0, 0, -1),
-            nv12,
-            pixel_buffer: None,
+            pixel_buffers: Vec::new(),
+            ring_idx: 0,
             pixel_buffer_dims: (0, 0),
             present,
         })
     }
 
-    /// Convertit `src` (sortie décodeur, mémoire système) en NV12, l'uploade dans un
-    /// `CVPixelBufferRef`, et rend la frame de présentation. Le pointeur reste valide
-    /// jusqu'au prochain appel — même contrat que `Decoder::next` côté matériel.
+    /// Convertit `src` (sortie décodeur, mémoire système) en NV12, l'uploade dans le prochain
+    /// `CVPixelBufferRef` du ring, et rend la frame de présentation.
     pub(crate) unsafe fn present(&mut self, src: *mut AVFrame) -> Result<*mut AVFrame> {
         if src.is_null() {
             bail!("mac_frames::present: frame source nulle");
@@ -200,8 +198,9 @@ impl CpuFrames {
         if w <= 0 || h <= 0 {
             bail!("frame décodée sans dimensions ({w}x{h})");
         }
-        self.ensure_sws(w, h, (*src).format)?;
-        self.ensure_nv12(w, h)?;
+        if (*src).format != AVPixelFormat::AV_PIX_FMT_NV12 as i32 {
+            self.ensure_sws(w, h, (*src).format)?;
+        }
         self.upload(src, w, h)?;
         Ok(self.present)
     }
@@ -233,107 +232,91 @@ impl CpuFrames {
         Ok(())
     }
 
-    unsafe fn ensure_nv12(&mut self, w: i32, h: i32) -> Result<()> {
-        if (*self.nv12).width == w
-            && (*self.nv12).height == h
-            && (*self.nv12).format == AVPixelFormat::AV_PIX_FMT_NV12 as i32
-        {
-            return Ok(());
-        }
-        av_frame_unref(self.nv12);
-        (*self.nv12).width = w;
-        (*self.nv12).height = h;
-        (*self.nv12).format = AVPixelFormat::AV_PIX_FMT_NV12 as i32;
-        if av_frame_get_buffer(self.nv12, 32) < 0 {
-            bail!("av_frame_get_buffer NV12 {w}x{h}");
-        }
-        Ok(())
-    }
-
-    /// (Re)crée le `CVPixelBufferRef` NV12 IOSurface-backed si les dimensions ont changé.
-    unsafe fn ensure_pixel_buffer(&mut self, w: i32, h: i32) -> Result<()> {
+    /// (Re)crée le ring de `CVPixelBufferRef` NV12 IOSurface-backed si les dimensions ont changé.
+    unsafe fn ensure_pixel_buffers(&mut self, w: i32, h: i32) -> Result<()> {
         let dims = ((w as u32 + 1) & !1, (h as u32 + 1) & !1);
-        if self.pixel_buffer.is_some() && self.pixel_buffer_dims == dims {
+        if self.pixel_buffers.len() == PIXEL_BUFFER_RING_LEN && self.pixel_buffer_dims == dims {
             return Ok(());
         }
-        let pb = create_nv12_pixel_buffer(dims.0 as usize, dims.1 as usize)?;
-        self.pixel_buffer = Some(pb);
+        let mut ring = Vec::with_capacity(PIXEL_BUFFER_RING_LEN);
+        for _ in 0..PIXEL_BUFFER_RING_LEN {
+            ring.push(create_nv12_pixel_buffer(dims.0 as usize, dims.1 as usize)?);
+        }
+        self.pixel_buffers = ring;
+        self.ring_idx = 0;
         self.pixel_buffer_dims = dims;
         Ok(())
     }
 
-    /// Convertit la frame source en NV12 système, puis la recopie dans le
-    /// `CVPixelBufferRef` IOSurface-backed, plan par plan.
+    /// Convertit la frame source directement dans le `CVPixelBufferRef` IOSurface-backed
+    /// (sans tampon intermédiaire NV12), ou copie directement les plans si déjà NV12.
     unsafe fn upload(&mut self, src: *mut AVFrame, w: i32, h: i32) -> Result<()> {
-        self.ensure_pixel_buffer(w, h)?;
-        let pixel_buffer = self
-            .pixel_buffer
-            .as_ref()
-            .expect("CVPixelBuffer créé juste au-dessus");
+        self.ensure_pixel_buffers(w, h)?;
+        let slot = self.ring_idx;
+        self.ring_idx = (self.ring_idx + 1) % self.pixel_buffers.len();
+        let pixel_buffer_ptr = self.pixel_buffers[slot].as_ptr();
 
-        // La SOURCE de swscale est la frame décodée. La première version passait
-        // `self.nv12` des deux côtés : elle convertissait donc la destination en
-        // elle-même, et le CVPixelBuffer ne recevait jamais un seul pixel du décodeur.
-        let converted = sws_scale(
-            self.sws,
-            (*src).data.as_ptr() as *const *const u8,
-            (*src).linesize.as_ptr(),
-            0,
-            h,
-            (*self.nv12).data.as_ptr() as *const *mut u8,
-            (*self.nv12).linesize.as_ptr(),
-        );
-        if converted <= 0 {
-            bail!("sws_scale a converti {converted} lignes");
-        }
-
-        // Lock pour accès CPU au backing store IOSurface.
-        let lock_status = CVPixelBufferLockBaseAddress(pixel_buffer.as_ptr(), 0);
+        // Lock pour accès CPU direct au backing store IOSurface.
+        let lock_status = CVPixelBufferLockBaseAddress(pixel_buffer_ptr, 0);
         if lock_status != 0 {
             bail!("CVPixelBufferLockBaseAddress a renvoyé CVReturn={lock_status}");
         }
-        let base = CVPixelBufferGetBaseAddressOfPlane(pixel_buffer.as_ptr(), 0);
-        let bytes_per_row_y = CVPixelBufferGetBytesPerRowOfPlane(pixel_buffer.as_ptr(), 0);
-        let uv_base = CVPixelBufferGetBaseAddressOfPlane(pixel_buffer.as_ptr(), 1);
-        let bytes_per_row_uv = CVPixelBufferGetBytesPerRowOfPlane(pixel_buffer.as_ptr(), 1);
+        let base = CVPixelBufferGetBaseAddressOfPlane(pixel_buffer_ptr, 0);
+        let bytes_per_row_y = CVPixelBufferGetBytesPerRowOfPlane(pixel_buffer_ptr, 0);
+        let uv_base = CVPixelBufferGetBaseAddressOfPlane(pixel_buffer_ptr, 1);
+        let bytes_per_row_uv = CVPixelBufferGetBytesPerRowOfPlane(pixel_buffer_ptr, 1);
 
         if base.is_null() || uv_base.is_null() {
-            CVPixelBufferUnlockBaseAddress(pixel_buffer.as_ptr(), 0);
+            CVPixelBufferUnlockBaseAddress(pixel_buffer_ptr, 0);
             bail!("CVPixelBufferLockBaseAddress a renvoyé des plans nuls");
         }
 
-        let src_y = (*self.nv12).data[0];
-        let src_uv = (*self.nv12).data[1];
-        let sp_y = (*self.nv12).linesize[0] as usize;
-        let sp_uv = (*self.nv12).linesize[1] as usize;
-        let (tex_w, tex_h) = (
-            self.pixel_buffer_dims.0 as usize,
-            self.pixel_buffer_dims.1 as usize,
-        );
-
-        // Y pleine résolution.
-        let y_row = tex_w.min(sp_y).min(bytes_per_row_y);
-        for y in 0..tex_h.min(h as usize) {
-            ptr::copy_nonoverlapping(src_y.add(y * sp_y), base.add(y * bytes_per_row_y), y_row);
-        }
-        // UV demi-résolution entrelacée : une ligne UV pour deux lignes Y, et deux
-        // octets (Cb, Cr) par paire de colonnes — donc `tex_w` octets par ligne.
-        let uv_row = tex_w.min(sp_uv).min(bytes_per_row_uv);
-        for y in 0..(tex_h / 2).min((h as usize).div_ceil(2)) {
-            ptr::copy_nonoverlapping(
-                src_uv.add(y * sp_uv),
-                uv_base.add(y * bytes_per_row_uv),
-                uv_row,
+        if (*src).format == AVPixelFormat::AV_PIX_FMT_NV12 as i32 {
+            let src_y = (*src).data[0];
+            let src_uv = (*src).data[1];
+            let sp_y = (*src).linesize[0] as usize;
+            let sp_uv = (*src).linesize[1] as usize;
+            let (tex_w, tex_h) = (
+                self.pixel_buffer_dims.0 as usize,
+                self.pixel_buffer_dims.1 as usize,
             );
+            let y_row = tex_w.min(sp_y).min(bytes_per_row_y);
+            for y in 0..tex_h.min(h as usize) {
+                ptr::copy_nonoverlapping(src_y.add(y * sp_y), base.add(y * bytes_per_row_y), y_row);
+            }
+            let uv_row = tex_w.min(sp_uv).min(bytes_per_row_uv);
+            for y in 0..(tex_h / 2).min((h as usize).div_ceil(2)) {
+                ptr::copy_nonoverlapping(
+                    src_uv.add(y * sp_uv),
+                    uv_base.add(y * bytes_per_row_uv),
+                    uv_row,
+                );
+            }
+        } else {
+            let dst_data: [*mut u8; 4] = [base, uv_base, ptr::null_mut(), ptr::null_mut()];
+            let dst_stride: [i32; 4] = [bytes_per_row_y as i32, bytes_per_row_uv as i32, 0, 0];
+            let converted = sws_scale(
+                self.sws,
+                (*src).data.as_ptr() as *const *const u8,
+                (*src).linesize.as_ptr(),
+                0,
+                h,
+                dst_data.as_ptr(),
+                dst_stride.as_ptr(),
+            );
+            if converted <= 0 {
+                CVPixelBufferUnlockBaseAddress(pixel_buffer_ptr, 0);
+                bail!("sws_scale a converti {converted} lignes");
+            }
         }
 
-        CVPixelBufferUnlockBaseAddress(pixel_buffer.as_ptr(), 0);
+        CVPixelBufferUnlockBaseAddress(pixel_buffer_ptr, 0);
 
         // Le contrat que lit le compositor : `compositor_macos::nv12_srvs` sait qu'un
         // `AV_PIX_FMT_D3D11` sur macOS veut dire « CVPixelBufferRef dans data[0] ».
-        // Le buffer reste possédé par `self.pixel_buffer` ; `av_frame_free` ignore
+        // Le buffer reste possédé par `self.pixel_buffers` ; `av_frame_free` ignore
         // `data[0]` parce qu'on n'a attaché aucun `buf[]`.
-        (*self.present).data[0] = pixel_buffer.as_ptr() as *mut u8;
+        (*self.present).data[0] = pixel_buffer_ptr as *mut u8;
         (*self.present).data[1] = ptr::null_mut(); // pas d'array sur CoreVideo
         (*self.present).width = w;
         (*self.present).height = h;
@@ -354,7 +337,11 @@ impl CpuFrames {
     /// Le `CVPixelBufferRef` de la dernière frame présentée, retenu. Le caller doit le
     /// dropper (son `Drop` fait le `CVPixelBufferRelease` correspondant).
     pub(crate) fn current_pixel_buffer(&self) -> Option<CVPixelBufferRef> {
-        self.pixel_buffer.clone()
+        if self.pixel_buffers.is_empty() {
+            return None;
+        }
+        let prev = (self.ring_idx + self.pixel_buffers.len() - 1) % self.pixel_buffers.len();
+        self.pixel_buffers.get(prev).cloned()
     }
 }
 
@@ -366,11 +353,10 @@ impl Drop for CpuFrames {
             (*self.present).data[0] = ptr::null_mut();
             (*self.present).data[1] = ptr::null_mut();
             av_frame_free(&mut self.present);
-            av_frame_free(&mut self.nv12);
             if !self.sws.is_null() {
                 sws_freeContext(self.sws);
             }
-            // Le `CVPixelBufferRef` est retenu dans `self.pixel_buffer` ; son Drop fait
+            // Les `CVPixelBufferRef` sont retenus dans `self.pixel_buffers` ; leur Drop fait
             // le release CoreFoundation.
         }
     }
