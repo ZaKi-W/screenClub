@@ -16,7 +16,9 @@
 		"pressAnnotation": "Presiona A para agregar anotación",
 		"pressSpeed": "Presiona S para agregar velocidad",
 		"pressCameraFullscreen": "Presiona C para agregar un segmento de cámara a pantalla completa",
-		"clickTilt3D": "Haz clic para añadir inclinación 3D"
+		"clickTilt3D": "Haz clic para añadir inclinación 3D",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "Haz clic para añadir zoom o suelta un mosaico aquí"
 	},
 	"labels": {
 		"pan": "Desplazar",
@@ -30,7 +32,11 @@
 		"imageItem": "Imagen",
 		"emptyText": "Texto vacío",
 		"cameraFullscreen": "Cámara a pantalla completa",
-		"cameraFullscreenItem": "Cámara a pantalla completa {{index}}"
+		"cameraFullscreenItem": "Cámara a pantalla completa {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "Inclinación 3D"
 	},
 	"emptyState": {
 		"noVideo": "No hay video cargado",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "Requiere una transcripción",
 		"smartCutsNoAudio": "Este medio no tiene audio",
 		"smartCutsNoSpeech": "No se detectó voz",
-		"smartCutsFailed": "La transcripción falló: reinténtala desde Medios"
+		"smartCutsFailed": "La transcripción falló: reinténtala desde Medios",
+		"stackEffectLanes": "Pistas de efectos compactas (apilado auto)",
+		"separateEffectLanes": "Separar pistas de efectos por tipo",
+		"selectedCount": "{{count}} seleccionados",
+		"deleteSelected": "Eliminar",
+		"clearSelection": "Borrar selección",
+		"snapOn": "Ajuste magnético activado (N) — mantén Alt al arrastrar para omitirlo",
+		"snapOff": "Ajuste magnético desactivado (N) — haz clic para activar"
 	}
 }

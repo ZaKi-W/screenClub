@@ -92,8 +92,8 @@ function doc(overrides: Partial<AxcutDocument> = {}): AxcutDocument {
 const ON = { ...DEFAULT_CAPTION_SETTINGS, enabled: true };
 
 describe("caption settings", () => {
-	it("defaults to hidden so an existing project doesn't sprout captions on upgrade", () => {
-		expect(getCaptionSettings(doc()).enabled).toBe(false);
+	it("defaults to enabled so transcribed captions show automatically", () => {
+		expect(getCaptionSettings(doc()).enabled).toBe(true);
 	});
 
 	it("round-trips a patch through the legacyEditor envelope", () => {
@@ -131,7 +131,9 @@ describe("caption settings", () => {
 
 describe("deriveCaptionCues", () => {
 	it("returns nothing while the layer is hidden", () => {
-		expect(deriveCaptionCues(doc(), DEFAULT_CAPTION_SETTINGS, {})).toEqual([]);
+		expect(deriveCaptionCues(doc(), { ...DEFAULT_CAPTION_SETTINGS, enabled: false }, {})).toEqual(
+			[],
+		);
 	});
 
 	it("derives cues from the transcript with no stored caption data", () => {

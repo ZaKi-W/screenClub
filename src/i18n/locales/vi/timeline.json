@@ -16,7 +16,9 @@
 		"pressAnnotation": "Nhấn A để thêm chú thích",
 		"pressSpeed": "Nhấn S để thêm tốc độ",
 		"pressCameraFullscreen": "Nhấn C để thêm một đoạn Camera Toàn màn hình",
-		"clickTilt3D": "Nhấp để thêm nghiêng 3D"
+		"clickTilt3D": "Nhấp để thêm nghiêng 3D",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "Nhấp để thêm thu phóng hoặc thả khảm vào đây"
 	},
 	"labels": {
 		"pan": "Xoay",
@@ -30,7 +32,11 @@
 		"imageItem": "Hình ảnh",
 		"emptyText": "Văn bản trống",
 		"cameraFullscreen": "Camera Toàn màn hình",
-		"cameraFullscreenItem": "Camera Toàn màn hình {{index}}"
+		"cameraFullscreenItem": "Camera Toàn màn hình {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "Nghiêng 3D"
 	},
 	"emptyState": {
 		"noVideo": "Chưa tải video",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "Cần có bản phiên âm",
 		"smartCutsNoAudio": "Media này không có âm thanh",
 		"smartCutsNoSpeech": "Không phát hiện giọng nói",
-		"smartCutsFailed": "Phiên âm thất bại — thử lại trong Media"
+		"smartCutsFailed": "Phiên âm thất bại — thử lại trong Media",
+		"stackEffectLanes": "Gộp rãnh hiệu ứng (tự động xếp chồng)",
+		"separateEffectLanes": "Tách rãnh hiệu ứng theo loại",
+		"selectedCount": "Đã chọn {{count}}",
+		"deleteSelected": "Xóa",
+		"clearSelection": "Bỏ chọn",
+		"snapOn": "Hút nam châm đang bật (N) — giữ Alt khi kéo để tạm tắt",
+		"snapOff": "Hút nam châm đang tắt (N) — nhấp để bật"
 	}
 }

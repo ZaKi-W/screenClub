@@ -92,6 +92,10 @@ function renderTimeline(
 		clipSelection,
 		clearSelection: vi.fn(),
 		selectRegion: vi.fn(),
+		selectRegions: vi.fn(),
+		removeRegions: vi.fn(async () => {
+			/* batch delete only awaits it */
+		}),
 		selectClip: vi.fn(),
 		moveClip: vi.fn(async () => {
 			/* the reorder drag only awaits it */
@@ -108,6 +112,14 @@ function renderTimeline(
 		addZoom: vi.fn(async (_durationSec: number, _startSec: number) => {
 			/* lane click only awaits it */
 		}),
+		addTilt3D: vi.fn(async (_durationSec: number, _startSec: number) => {
+			/* lane click only awaits it */
+		}),
+		addMosaic: vi.fn(async (_durationSec: number, _startSec: number) => {
+			/* lane click only awaits it */
+		}),
+		tilt3DRegions: [],
+		mosaicRegions: [],
 		...timelineOverrides,
 	};
 	const component = (
@@ -517,5 +529,223 @@ describe("V4Timeline clip row", () => {
 
 		await waitFor(() => expect(document.querySelector('[data-clip-id="c@900"]')).not.toBeNull());
 		window.dispatchEvent(new MouseEvent("pointerup", { clientX: VIEWPORT_PX }));
+	});
+});
+
+describe("V4Timeline stacked & collapsible effect lanes", () => {
+	it("packs non-overlapping zoom, tilt3D, and mosaic pills into a single stacked row", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		renderTimeline(undefined, undefined, null, undefined, {
+			zoomRegions: [
+				{ id: "z1", startMs: 10_000, endMs: 12_000, depth: 3 as const, focus: { x: 0.5, y: 0.5 } },
+			],
+			tilt3DRegions: [
+				{
+					id: "t1",
+					startMs: 20_000,
+					endMs: 22_000,
+					rotationX: 12,
+					rotationY: 0,
+					rotationZ: 0,
+				},
+			],
+			mosaicRegions: [
+				{
+					id: "m1",
+					startMs: 30_000,
+					endMs: 32_000,
+					style: "pixelate" as const,
+				},
+			],
+		});
+
+		expect(screen.getByTestId("timeline-effect-lane-0")).toBeInTheDocument();
+		expect(screen.queryByTestId("timeline-effect-lane-1")).toBeNull();
+		expect(screen.getByTitle("1.80×")).toBeInTheDocument();
+		expect(screen.getByTitle("3D 12°")).toBeInTheDocument();
+		expect(screen.getByTitle("labels.mosaicPixelate")).toBeInTheDocument();
+	});
+
+	it("spills overlapping effects into additional stacked rows", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		renderTimeline(undefined, undefined, null, undefined, {
+			zoomRegions: [
+				{ id: "z1", startMs: 10_000, endMs: 15_000, depth: 3 as const, focus: { x: 0.5, y: 0.5 } },
+			],
+			tilt3DRegions: [
+				{
+					id: "t1",
+					startMs: 12_000,
+					endMs: 16_000,
+					rotationX: 15,
+					rotationY: 0,
+					rotationZ: 0,
+				},
+			],
+		});
+
+		expect(screen.getByTestId("timeline-effect-lane-0")).toBeInTheDocument();
+		expect(screen.getByTestId("timeline-effect-lane-1")).toBeInTheDocument();
+	});
+
+	it("adds effects at the playhead via the quick-add dock chips in stacked mode", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		useProjectStore.setState({ currentTimeSec: 42 });
+		const { tl } = renderTimeline();
+
+		fireEvent.click(screen.getByTestId("timeline-quick-add-tilt3d"));
+		expect(tl.addTilt3D).toHaveBeenCalledWith(1, 42);
+
+		fireEvent.click(screen.getByTestId("timeline-quick-add-mosaic"));
+		expect(tl.addMosaic).toHaveBeenCalledWith(1, 42);
+	});
+
+	it("collapses empty tilt3D and mosaic lanes in separated mode until expanded on demand", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		renderTimeline();
+
+		fireEvent.click(screen.getByTestId("timeline-effect-layout-toggle"));
+
+		expect(screen.getByTestId("timeline-zoom-lane")).toBeInTheDocument();
+		expect(screen.queryByTestId("timeline-tilt3d-lane")).toBeNull();
+		expect(screen.queryByTestId("timeline-mosaic-lane")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("timeline-expand-tilt3d-lane"));
+		expect(screen.getByTestId("timeline-tilt3d-lane")).toBeInTheDocument();
+
+		fireEvent.click(screen.getByTestId("timeline-expand-mosaic-lane"));
+		expect(screen.getByTestId("timeline-mosaic-lane")).toBeInTheDocument();
+		expect(screen.queryByTestId("timeline-lane-dock")).toBeNull();
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+	});
+
+	it("places the quick-add chip dock inside the top timeline toolbar", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		renderTimeline();
+
+		const toolbar = document.querySelector("[class*=tlToolbar]");
+		const dock = screen.getByTestId("timeline-lane-dock");
+		expect(toolbar).not.toBeNull();
+		expect(toolbar?.contains(dock)).toBe(true);
+	});
+
+	it("marquee-selects intersecting effect pills and suppresses accidental lane click on release", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		const { tl } = renderTimeline(undefined, undefined, null, undefined, {
+			zoomRegions: [
+				{ id: "z1", startMs: 10_000, endMs: 12_000, depth: 3 as const, focus: { x: 0.5, y: 0.5 } },
+			],
+			tilt3DRegions: [
+				{
+					id: "t1",
+					startMs: 20_000,
+					endMs: 22_000,
+					rotationX: 12,
+					rotationY: 0,
+					rotationZ: 0,
+				},
+			],
+		});
+
+		const lane = screen.getByTestId("timeline-effect-lane-0");
+		fireEvent.pointerDown(lane, { button: 0, clientX: 0, clientY: 0 });
+		act(() => {
+			window.dispatchEvent(new MouseEvent("pointermove", { clientX: VIEWPORT_PX, clientY: 100 }));
+		});
+
+		expect(screen.getByTestId("timeline-marquee-box")).toBeInTheDocument();
+		expect(tl.selectRegions).toHaveBeenCalledWith(
+			[
+				{ kind: "zoom", id: "z1" },
+				{ kind: "tilt3d", id: "t1" },
+			],
+			{ additive: false },
+		);
+
+		act(() => {
+			window.dispatchEvent(new MouseEvent("pointerup", { clientX: VIEWPORT_PX, clientY: 100 }));
+		});
+		expect(screen.queryByTestId("timeline-marquee-box")).toBeNull();
+
+		// Browser click fired right after a marquee drag must not create a stray zoom.
+		fireEvent.click(lane, { clientX: VIEWPORT_PX / 2 });
+		expect(tl.addZoom).not.toHaveBeenCalled();
+	});
+
+	it("shows a batch selection bar in the toolbar when multiple effects are selected", () => {
+		localStorage.removeItem("os-editor-timeline-effect-layout");
+		const handles = [
+			{ kind: "zoom" as const, id: "z1" },
+			{ kind: "tilt3d" as const, id: "t1" },
+		];
+		const { tl } = renderTimeline(undefined, undefined, null, undefined, {
+			multiSelection: handles,
+			selection: handles[1],
+		});
+
+		expect(screen.getByTestId("timeline-selection-bar")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("timeline-delete-selected"));
+		expect(tl.removeRegions).toHaveBeenCalledWith(handles);
+
+		fireEvent.click(screen.getByTestId("timeline-clear-selected"));
+		expect(tl.clearSelection).toHaveBeenCalled();
+	});
+});
+
+describe("V4Timeline magnetic snapping", () => {
+	it("snaps a moving pill's trailing edge to another effect pill and bypasses snap when Alt is held", () => {
+		localStorage.removeItem("os-editor-timeline-snap");
+		// 1800s over 900px = 0.5 px/s, so 8px snap threshold = 16s.
+		const { tl } = renderTimeline(undefined, undefined, null, undefined, {
+			zoomRegions: [
+				{
+					id: "z1",
+					startMs: 100_000,
+					endMs: 150_000,
+					depth: 3 as const,
+					focus: { x: 0.5, y: 0.5 },
+				},
+			],
+			tilt3DRegions: [
+				{
+					id: "t1",
+					startMs: 300_000,
+					endMs: 360_000,
+					rotationX: 10,
+					rotationY: 0,
+					rotationZ: 0,
+				},
+			],
+		});
+
+		const zoomPill = document.querySelector<HTMLElement>('[data-pill-id="z1"]');
+		expect(zoomPill).not.toBeNull();
+
+		// Move right by 72px (= +144s): raw span is [244s, 294s], trailing edge is 6s (3px) from 300s → snaps to [250s, 300s].
+		fireEvent.pointerDown(zoomPill as HTMLElement, { button: 0, clientX: 0 });
+		window.dispatchEvent(new MouseEvent("pointermove", { clientX: 72 }));
+		window.dispatchEvent(new MouseEvent("pointerup", { clientX: 72 }));
+		expect(tl.updateZoomSpan).toHaveBeenLastCalledWith("z1", 250_000, 300_000);
+
+		// Holding Alt bypasses snapping, landing at exact [244s, 294s].
+		fireEvent.pointerDown(zoomPill as HTMLElement, { button: 0, clientX: 0 });
+		window.dispatchEvent(new MouseEvent("pointermove", { clientX: 72, altKey: true }));
+		window.dispatchEvent(new MouseEvent("pointerup", { clientX: 72, altKey: true }));
+		expect(tl.updateZoomSpan).toHaveBeenLastCalledWith("z1", 244_000, 294_000);
+	});
+
+	it("toggles magnetic snapping via the toolbar button and N shortcut", () => {
+		localStorage.removeItem("os-editor-timeline-snap");
+		renderTimeline();
+
+		const toggle = screen.getByTestId("timeline-snap-toggle");
+		expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+		fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+		fireEvent.keyDown(window, { key: "n" });
+		expect(toggle).toHaveAttribute("aria-pressed", "true");
+		localStorage.removeItem("os-editor-timeline-snap");
 	});
 });

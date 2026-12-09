@@ -46,7 +46,7 @@ describe("right-rail panes are localized", () => {
 	it("renders the video-effects pane in Spanish", () => {
 		renderIn("es", <VideoEffectsPane />);
 		expect(screen.getByRole("heading", { name: "Efectos de video" })).toBeInTheDocument();
-		expect(screen.getByText("Desenfoque de movimiento")).toBeInTheDocument();
+		expect(screen.getByText("Desenfocar fondo")).toBeInTheDocument();
 		expect(screen.getByText("Sombra")).toBeInTheDocument();
 	});
 
@@ -54,7 +54,7 @@ describe("right-rail panes are localized", () => {
 		renderIn("fr", <VideoAppearancePane />);
 		expect(screen.getByRole("heading", { name: "Effets vidéo" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Téléverser une image" })).toBeInTheDocument();
-		expect(screen.getByText("Flou de mouvement")).toBeInTheDocument();
+		expect(screen.getByText("Flou arrière-plan")).toBeInTheDocument();
 	});
 
 	it("renders the layout pane in Japanese", () => {
@@ -67,8 +67,8 @@ describe("right-rail panes are localized", () => {
 	it("renders the cursor pane in French", () => {
 		renderIn("fr", <CursorPane />);
 		expect(screen.getByRole("heading", { name: "Curseur" })).toBeInTheDocument();
-		expect(screen.getByText("Lissage")).toBeInTheDocument();
-		expect(screen.getByText("Rebond au clic")).toBeInTheDocument();
+		expect(screen.getByText("Afficher le curseur")).toBeInTheDocument();
+		expect(screen.getByText("Style du curseur")).toBeInTheDocument();
 	});
 
 	it("falls back to English when the locale is English", () => {

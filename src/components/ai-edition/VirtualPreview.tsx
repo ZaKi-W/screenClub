@@ -78,6 +78,8 @@ interface VirtualPreviewProps {
 	 * waiting for a React state round trip. See playback-clock.ts.
 	 */
 	clockRef?: PlaybackClockRef;
+	/** Optional overlay rendered inside the zoomed videoFrame so it moves & scales with zoom. */
+	videoFrameOverlay?: React.ReactNode;
 }
 
 export function VirtualPreview({
@@ -94,6 +96,7 @@ export function VirtualPreview({
 	onVideoError,
 	cropRegion,
 	clockRef,
+	videoFrameOverlay,
 }: VirtualPreviewProps) {
 	const screenAnimationStyle = useEditorSettingsValue((settings) => settings.screenAnimationStyle);
 	const autoFocusAll = useEditorSettingsValue((settings) => settings.autoFocusAll);
@@ -805,6 +808,7 @@ export function VirtualPreview({
 								size={cursorSize}
 							/>
 						) : null}
+						{videoFrameOverlay}
 						{/* Plus d'overlay « Loading preview… » : il reflétait l'état du <video>
 						    CACHÉ (source horloge/audio), pas la preview RÉELLE — le canvas natif,
 						    qui montre déjà une image valide pendant que le <video> re-seek. Il

@@ -43,6 +43,7 @@ import {
 	useEditorSettingsActions,
 	useEditorSettingsValue,
 } from "@/lib/ai-edition/store/useEditorSettings";
+import type { MosaicRegion } from "@/lib/ai-edition/timeline/mosaic";
 import { createPlaybackClockRef } from "@/lib/ai-edition/timeline/playback-clock";
 import {
 	findActivePreparedSpeedRegion,
@@ -72,6 +73,7 @@ import {
 import { clamp, clamp01 } from "@/utils/math";
 import { AnnotationLayer } from "./AnnotationLayer";
 import { CaptionsOverlay } from "./CaptionsOverlay";
+import { MosaicOverlay } from "./MosaicOverlay";
 import { NativeCompositorOverlay } from "./NativeCompositorOverlay";
 import styles from "./NewEditorShell.module.css";
 import { type VideoSource, VirtualPreview } from "./VirtualPreview";
@@ -87,6 +89,14 @@ interface PreviewCanvasProps {
 	speedRegions?: SpeedRegion[];
 	cameraFullscreenRegions?: CameraFullscreenRegion[];
 	tilt3DRegions?: Tilt3DRegion[];
+	mosaicRegions?: MosaicRegion[];
+	selectedMosaicId?: string | null;
+	onSelectMosaic?: (id: string) => void;
+	onMosaicRectChange?: (
+		id: string,
+		patch: { x: number; y: number; width: number; height: number },
+	) => void;
+	onMosaicCommit?: () => void;
 	trimRanges?: AxcutTrimRange[];
 	selectedZoomRegionId?: string | null;
 	onZoomFocusChange?: (id: string, focus: ZoomFocus) => void;
@@ -386,10 +396,10 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 		if (!stage || !screenRect || screenRect.width <= 0 || screenRect.height <= 0) {
 			return;
 		}
-		let previousTransform = "";
+		let previousTransform = stage.style.transform;
 		const paint = () => {
 			if (tilt3DRegions.length === 0) {
-				if (previousTransform !== "") {
+				if (previousTransform !== "" || stage.style.transform !== "") {
 					previousTransform = "";
 					stage.style.transform = "";
 				}
@@ -413,7 +423,7 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 						evaluation.translateY,
 					)
 				: "";
-			if (nextTransform === previousTransform) return;
+			if (nextTransform === previousTransform && stage.style.transform === nextTransform) return;
 			previousTransform = nextTransform;
 			stage.style.transform = nextTransform;
 		};
@@ -477,10 +487,12 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 	// camera-less clip, so this is belt-and-braces rather than the only guard.
 	const showWebcamSlot = Boolean(layout?.webcamRect && activeClipHasCamera);
 	const [isPlaying, setIsPlaying] = useState(false);
+	const [screenVideoEl, setScreenVideoEl] = useState<HTMLVideoElement | null>(null);
 	const handleVideoElement = props.onVideoElement;
 	// Relay the visible screen video so the transport can own play/pause without adding a decoder.
 	const relayIsPlaying = useCallback(
 		(el: HTMLVideoElement | null) => {
+			setScreenVideoEl(el);
 			handleVideoElement(el);
 			setIsPlaying(!el?.paused);
 		},
@@ -583,10 +595,30 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 						// See technical-documentation/architecture/preview.md
 						// (todo) for the failure write-up.
 						void relayProps.clockRef;
+						const zoomBoundMosaics =
+							props.mosaicRegions?.filter((r) => r.followZoom !== false) ?? [];
+						const mosaicOverlayInZoom =
+							zoomBoundMosaics.length > 0 &&
+							props.onSelectMosaic &&
+							props.onMosaicRectChange &&
+							props.onMosaicCommit ? (
+								<MosaicOverlay
+									regions={zoomBoundMosaics}
+									selectedMosaicId={props.selectedMosaicId ?? null}
+									containerWidth={layout.screenRect.width}
+									containerHeight={layout.screenRect.height}
+									clockRef={clockRef}
+									videoElement={screenVideoEl}
+									onSelectMosaic={props.onSelectMosaic}
+									onRectChange={props.onMosaicRectChange}
+									onCommit={props.onMosaicCommit}
+								/>
+							) : null;
 						return (
 							<VirtualPreview
 								{...relayProps}
 								videoStyle={videoBorderRadiusStyle(layout, settings)}
+								videoFrameOverlay={mosaicOverlayInZoom}
 							/>
 						);
 					})()}
@@ -617,6 +649,26 @@ export function PreviewCanvas(props: PreviewCanvasProps) {
 							clockRef={clockRef}
 						/>
 					) : null}
+					{(() => {
+						const viewportMosaics =
+							props.mosaicRegions?.filter((r) => r.followZoom === false) ?? [];
+						return viewportMosaics.length > 0 &&
+							props.onSelectMosaic &&
+							props.onMosaicRectChange &&
+							props.onMosaicCommit ? (
+							<MosaicOverlay
+								regions={viewportMosaics}
+								selectedMosaicId={props.selectedMosaicId ?? null}
+								containerWidth={layout.screenRect.width}
+								containerHeight={layout.screenRect.height}
+								clockRef={clockRef}
+								videoElement={screenVideoEl}
+								onSelectMosaic={props.onSelectMosaic}
+								onRectChange={props.onMosaicRectChange}
+								onCommit={props.onMosaicCommit}
+							/>
+						) : null;
+					})()}
 					{!previewPolicy.useNativeCompositor ? (
 						<CaptionsOverlay clockRef={clockRef} containerHeight={layout.screenRect.height} />
 					) : null}

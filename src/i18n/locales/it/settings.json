@@ -354,5 +354,32 @@
 		"scale": "Ingrandimento",
 		"translateX": "Spostamento orizzontale (X)",
 		"translateY": "Spostamento verticale (Y)"
+	},
+	"mosaic": {
+		"title": "Mosaic",
+		"description": "Drag a mosaic style onto the timeline or click to add it at the playhead. Drag and resize directly on the preview.",
+		"dragHint": "Drag to timeline or click",
+		"addAtPlayhead": "Add mosaic at playhead",
+		"style": "Style",
+		"styles": {
+			"pixelate": "Pixelate",
+			"blur": "Blur",
+			"solid": "Solid"
+		},
+		"shape": "Shape",
+		"shapes": {
+			"rectangle": "Rectangle",
+			"rounded": "Rounded",
+			"ellipse": "Ellipse"
+		},
+		"blockSize": "Block size",
+		"blurRadius": "Blur strength",
+		"borderRadius": "Corner radius",
+		"color": "Fill color",
+		"width": "Width",
+		"height": "Height",
+		"positionX": "Position X",
+		"positionY": "Position Y",
+		"followZoom": "Follow zoom"
 	}
 }

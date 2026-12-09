@@ -2,14 +2,19 @@ import {
 	Box,
 	Clock,
 	Crosshair,
+	Grid3x3,
+	Layers,
 	Loader2,
+	Magnet,
 	Maximize2,
 	MessageSquare,
 	Pencil,
+	Plus,
 	Scissors,
 	Sparkles,
 	Trash2,
 	Wand2,
+	X,
 	ZoomIn,
 } from "lucide-react";
 import {
@@ -36,7 +41,10 @@ import { useProjectStore } from "@/lib/ai-edition/store/projectStore";
 import { useTimelineTranscriptGate } from "@/lib/ai-edition/store/transcriptionStore";
 import { useChatPromptBus } from "@/lib/ai-edition/store/useChatPromptBus";
 import type { useTimeline } from "@/lib/ai-edition/store/useTimeline";
+import { packEffectRows } from "@/lib/ai-edition/timeline/effect-lane-packing";
+import { MOSAIC_DRAG_MIME, type MosaicStyle } from "@/lib/ai-edition/timeline/mosaic";
 import { ventilateSpanAcrossClips } from "@/lib/ai-edition/timeline/region-ventilation";
+import { collectSnapTargets, snapPoint, snapSpanMove } from "@/lib/ai-edition/timeline/snapping";
 import { coalesceRegionsForRuler } from "@/lib/ai-edition/timeline/timelineMap";
 import {
 	resolveTimelineSpanToTrim,
@@ -73,6 +81,29 @@ type TimelineApi = ReturnType<typeof useTimeline>;
 
 const ASSET_MIME = "application/x-axcut-asset";
 const SPLIT_EDGE_GUARD_SEC = 0.001;
+const MARQUEE_THRESHOLD_PX = 5;
+const EFFECT_LANE_LAYOUT_STORAGE_KEY = "os-editor-timeline-effect-layout";
+const SNAP_ENABLED_STORAGE_KEY = "os-editor-timeline-snap";
+
+type EffectLaneLayout = "stacked" | "separated";
+
+function readStoredSnapEnabled(): boolean {
+	try {
+		return localStorage.getItem(SNAP_ENABLED_STORAGE_KEY) !== "false";
+	} catch {
+		return true;
+	}
+}
+
+function readStoredEffectLaneLayout(): EffectLaneLayout {
+	try {
+		return localStorage.getItem(EFFECT_LANE_LAYOUT_STORAGE_KEY) === "separated"
+			? "separated"
+			: "stacked";
+	} catch {
+		return "stacked";
+	}
+}
 
 // "Nice" ruler steps, from a 20th of a second up to an hour. The one that gets
 // used depends on the zoom (see rulerTicks), so the ladder has to cover both a
@@ -352,7 +383,7 @@ const ClipWaveform = memo(function ClipWaveform({
 
 interface LanePill {
 	id: string;
-	kind: "annotation" | "speed" | "trim" | "zoom" | "cameraFullscreen" | "tilt3d";
+	kind: "annotation" | "speed" | "trim" | "zoom" | "cameraFullscreen" | "tilt3d" | "mosaic";
 	start: number;
 	end: number;
 	label: string;
@@ -415,7 +446,9 @@ function laneClass(kind: LanePill["kind"]): string {
 					? styles.laneCameraFullscreen
 					: kind === "tilt3d"
 						? styles.laneTilt3D
-						: styles.laneZoom;
+						: kind === "mosaic"
+							? styles.laneMosaic
+							: styles.laneZoom;
 }
 
 function PillKindIcon({ kind }: { kind: LanePill["kind"] }) {
@@ -429,6 +462,8 @@ function PillKindIcon({ kind }: { kind: LanePill["kind"] }) {
 		<Maximize2 size={11} />
 	) : kind === "tilt3d" ? (
 		<Box size={11} />
+	) : kind === "mosaic" ? (
+		<Grid3x3 size={11} />
 	) : (
 		<ZoomIn size={11} />
 	);
@@ -473,6 +508,8 @@ const TimelinePillSegment = memo(
 			<div
 				role={interactive ? "button" : undefined}
 				tabIndex={interactive ? 0 : undefined}
+				data-pill-id={interactive ? pill.id : undefined}
+				data-pill-kind={interactive ? pill.kind : undefined}
 				className={`${styles.lanePill} ${laneClass(pill.kind)}${
 					compact ? ` ${styles.lanePillCompact}` : ""
 				}${interactive && selected ? ` ${styles.lanePillSel}` : ""}`}
@@ -684,12 +721,51 @@ export function V4Timeline({
 	// not a select). Reset at the start of each new clip pointerdown.
 	const didClipDragRef = useRef(false);
 	const [nav, setNav] = useState({ start: 0, end: 1 });
+	const navStateRef = useRef(nav);
+	navStateRef.current = nav;
+	const [effectLaneLayout, setEffectLaneLayout] = useState<EffectLaneLayout>(
+		readStoredEffectLaneLayout,
+	);
+	const [snapEnabled, setSnapEnabled] = useState<boolean>(readStoredSnapEnabled);
+	const toggleSnapEnabled = useCallback(() => {
+		setSnapEnabled((prev) => {
+			const next = !prev;
+			try {
+				localStorage.setItem(SNAP_ENABLED_STORAGE_KEY, String(next));
+			} catch {
+				/* ignore storage errors in restricted contexts */
+			}
+			return next;
+		});
+	}, []);
+	const [expandedSeparatedLanes, setExpandedSeparatedLanes] = useState<{
+		tilt3d: boolean;
+		mosaic: boolean;
+	}>({ tilt3d: false, mosaic: false });
+	const toggleEffectLaneLayout = useCallback(() => {
+		setEffectLaneLayout((prev) => {
+			const next: EffectLaneLayout = prev === "stacked" ? "separated" : "stacked";
+			try {
+				localStorage.setItem(EFFECT_LANE_LAYOUT_STORAGE_KEY, next);
+			} catch {
+				/* ignore storage errors in restricted contexts */
+			}
+			return next;
+		});
+	}, []);
 	// On-screen width of one full (unzoomed) timeline, in px. The ruler needs it
 	// to pick a tick step that reads at THIS panel size — a step that looks right
 	// on a wide window crams into an unreadable smear on a narrow one.
 	const [viewportWidthPx, setViewportWidthPx] = useState(0);
 	const [dragOver, setDragOver] = useState(false);
 	const [snapPct, setSnapPct] = useState<number | null>(null);
+	const [marqueeBox, setMarqueeBox] = useState<{
+		left: number;
+		top: number;
+		width: number;
+		height: number;
+	} | null>(null);
+	const suppressNextLaneClickRef = useRef(false);
 	// Live clip-reorder drag: the dragged clip follows the pointer directly
 	// (pointerDeltaX, no transition) while every clip between its origin and
 	// live target slides sideways by the dragged clip's own width+gap (with
@@ -766,6 +842,29 @@ export function V4Timeline({
 	const showLanes = variant === "edit";
 
 	useEffect(() => {
+		if (!showLanes) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			const target = event.target as HTMLElement | null;
+			if (
+				target &&
+				(target.tagName === "INPUT" ||
+					target.tagName === "TEXTAREA" ||
+					target.tagName === "SELECT" ||
+					target.isContentEditable)
+			) {
+				return;
+			}
+			if (event.key === "n" || event.key === "N") {
+				event.preventDefault();
+				toggleSnapEnabled();
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [showLanes, toggleSnapEnabled]);
+
+	useEffect(() => {
 		if (!splitMode) return;
 		const exitSplitMode = (event: KeyboardEvent) => {
 			if (event.key !== "Escape") return;
@@ -792,35 +891,6 @@ export function V4Timeline({
 		},
 		[total],
 	);
-
-	const updatePointerGuide = useCallback(
-		(clientX: number) => {
-			pendingPointerGuideXRef.current = clientX;
-			if (pointerGuideRafRef.current !== 0) return;
-			pointerGuideRafRef.current = requestAnimationFrame(() => {
-				pointerGuideRafRef.current = 0;
-				const pendingX = pendingPointerGuideXRef.current;
-				pendingPointerGuideXRef.current = null;
-				if (pendingX === null) return;
-				const timeSec = timelineTimeAtClientX(pendingX);
-				const layer = pointerGuideLayerRef.current;
-				const guide = pointerGuideElRef.current;
-				if (timeSec === null || !layer || !guide) return;
-				const canvasWidth = canvasRef.current?.getBoundingClientRect().width ?? 0;
-				guide.style.transform = `translate3d(${(timeSec / total) * canvasWidth}px, 0, 0)`;
-				layer.hidden = false;
-			});
-		},
-		[timelineTimeAtClientX, total],
-	);
-	const clearPointerGuide = useCallback(() => {
-		if (pointerGuideRafRef.current !== 0) {
-			cancelAnimationFrame(pointerGuideRafRef.current);
-			pointerGuideRafRef.current = 0;
-		}
-		pendingPointerGuideXRef.current = null;
-		if (pointerGuideLayerRef.current) pointerGuideLayerRef.current.hidden = true;
-	}, []);
 
 	// The visible fraction of the timeline, and what one second is worth on screen
 	// at that zoom. Every screen-space rule below — ruler step, pill affordances,
@@ -886,9 +956,10 @@ export function V4Timeline({
 		}
 		return index;
 	}, [zoomPills]);
+	const [mosaicDropOver, setMosaicDropOver] = useState(false);
 	const tiltPills = useMemo(
 		(): LanePill[] =>
-			coalesceRegionsForRuler(tl.tilt3DRegions).map((p) => {
+			coalesceRegionsForRuler(tl.tilt3DRegions ?? []).map((p) => {
 				const maxAngle = Math.round(
 					Math.max(
 						Math.abs(p.member.rotationX),
@@ -914,6 +985,83 @@ export function V4Timeline({
 		}
 		return index;
 	}, [tiltPills]);
+	const mosaicPills = useMemo(
+		(): LanePill[] =>
+			coalesceRegionsForRuler(tl.mosaicRegions ?? []).map((p) => {
+				const styleLabel =
+					p.member.style === "blur"
+						? t("labels.mosaicBlur")
+						: p.member.style === "solid"
+							? t("labels.mosaicSolid")
+							: t("labels.mosaicPixelate");
+				return {
+					id: p.ids[0],
+					kind: "mosaic",
+					start: p.start,
+					end: p.end,
+					label: styleLabel,
+					sourceIds: p.ids,
+				};
+			}),
+		[tl.mosaicRegions, t],
+	);
+	const mosaicPillBySourceId = useMemo(() => {
+		const index = new Map<string, LanePill>();
+		for (const pill of mosaicPills) {
+			for (const sourceId of pill.sourceIds) index.set(sourceId, pill);
+		}
+		return index;
+	}, [mosaicPills]);
+	const allEffectPills = useMemo(
+		() => [...zoomPills, ...tiltPills, ...mosaicPills],
+		[zoomPills, tiltPills, mosaicPills],
+	);
+	const stackedEffectRows = useMemo(() => {
+		const rows = packEffectRows(allEffectPills);
+		return rows.map((rowPills) => {
+			const pillBySourceId = new Map<string, LanePill>();
+			for (const pill of rowPills) {
+				for (const sourceId of pill.sourceIds) pillBySourceId.set(sourceId, pill);
+			}
+			return { pills: rowPills, pillBySourceId };
+		});
+	}, [allEffectPills]);
+	const hasAnyEffects = zoomPills.length > 0 || tiltPills.length > 0 || mosaicPills.length > 0;
+	const showTiltLane = tiltPills.length > 0 || expandedSeparatedLanes.tilt3d;
+	const showMosaicLane = mosaicPills.length > 0 || expandedSeparatedLanes.mosaic || mosaicDropOver;
+	const clampedPlayheadStartSec = useCallback(() => {
+		const playhead = useProjectStore.getState().currentTimeSec;
+		return Math.min(Math.max(0, playhead), Math.max(0, total - CLICK_ZOOM_DURATION_SEC));
+	}, [total]);
+	const handleMosaicDragOver = useCallback(
+		(event: React.DragEvent) => {
+			if (!event.dataTransfer.types.includes(MOSAIC_DRAG_MIME)) return;
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "copy";
+			if (!mosaicDropOver) setMosaicDropOver(true);
+		},
+		[mosaicDropOver],
+	);
+	const handleMosaicDragLeave = useCallback(() => {
+		if (mosaicDropOver) setMosaicDropOver(false);
+	}, [mosaicDropOver]);
+	const handleMosaicDrop = useCallback(
+		(event: React.DragEvent, fallbackToPlayhead = false) => {
+			if (!event.dataTransfer.types.includes(MOSAIC_DRAG_MIME)) return;
+			event.preventDefault();
+			setMosaicDropOver(false);
+			const rawStyle = event.dataTransfer.getData(MOSAIC_DRAG_MIME);
+			const droppedStyle: MosaicStyle =
+				rawStyle === "blur" || rawStyle === "solid" ? rawStyle : "pixelate";
+			const droppedSec = fallbackToPlayhead
+				? clampedPlayheadStartSec()
+				: timelineTimeAtClientX(event.clientX);
+			if (droppedSec === null) return;
+			const startSec = Math.min(droppedSec, Math.max(0, total - CLICK_ZOOM_DURATION_SEC));
+			void tl.addMosaic(CLICK_ZOOM_DURATION_SEC, startSec, { style: droppedStyle });
+		},
+		[clampedPlayheadStartSec, timelineTimeAtClientX, tl, total],
+	);
 	// Ruler ticks are chosen from what is actually ON SCREEN, not from the clip
 	// length: the canvas is widened by 1/navSpan, so the same recording shows one
 	// label per 30s zoomed out and one per tenth of a second zoomed in. The step
@@ -948,17 +1096,73 @@ export function V4Timeline({
 	// ── interactions ────────────────────────────────────────────────
 	const playheadElRef = useRef<HTMLDivElement | null>(null);
 
+	const updatePointerGuide = useCallback(
+		(clientX: number, altKey = false) => {
+			pendingPointerGuideXRef.current = clientX;
+			if (pointerGuideRafRef.current !== 0) return;
+			pointerGuideRafRef.current = requestAnimationFrame(() => {
+				pointerGuideRafRef.current = 0;
+				const pendingX = pendingPointerGuideXRef.current;
+				pendingPointerGuideXRef.current = null;
+				if (pendingX === null) return;
+				const rawTimeSec = timelineTimeAtClientX(pendingX);
+				const layer = pointerGuideLayerRef.current;
+				const guide = pointerGuideElRef.current;
+				if (rawTimeSec === null || !layer || !guide) return;
+				let timeSec = rawTimeSec;
+				if (splitMode && snapEnabled && !altKey && pxPerSec > 0) {
+					const targets = collectSnapTargets({
+						totalSec: total,
+						clips,
+						pills: allEffectPills,
+						playheadSec: useProjectStore.getState().currentTimeSec,
+						includePlayhead: true,
+					});
+					timeSec = snapPoint(rawTimeSec, targets, PILL_SNAP_PX / pxPerSec).value;
+				}
+				const canvasWidth = canvasRef.current?.getBoundingClientRect().width ?? 0;
+				guide.style.transform = `translate3d(${(timeSec / total) * canvasWidth}px, 0, 0)`;
+				layer.hidden = false;
+			});
+		},
+		[allEffectPills, clips, pxPerSec, snapEnabled, splitMode, timelineTimeAtClientX, total],
+	);
+	const clearPointerGuide = useCallback(() => {
+		if (pointerGuideRafRef.current !== 0) {
+			cancelAnimationFrame(pointerGuideRafRef.current);
+			pointerGuideRafRef.current = 0;
+		}
+		pendingPointerGuideXRef.current = null;
+		if (pointerGuideLayerRef.current) pointerGuideLayerRef.current.hidden = true;
+	}, []);
+
 	// Seek timeline position from a clientX pointer position.
 	const seekToClientX = useCallback(
-		(clientX: number, isImmediate = false) => {
+		(clientX: number, isImmediate = false, options?: { snap?: boolean }) => {
 			// Measure the canvas (the zoomed timeline frame): (clientX - left)/width
 			// is the fraction along the FULL timeline under the cursor, so it stays
 			// correct under zoom/pan and is unaffected by padding or the scrollbar.
 			const el = canvasRef.current;
 			if (!el) return;
 			const r = el.getBoundingClientRect();
-			const pct = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-			const targetTime = pct * total;
+			const rawPct = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+			let targetTime = rawPct * total;
+
+			if (options?.snap && pxPerSec > 0) {
+				const targets = collectSnapTargets({
+					totalSec: total,
+					clips,
+					pills: allEffectPills,
+					includePlayhead: false,
+				});
+				const snapped = snapPoint(targetTime, targets, PILL_SNAP_PX / pxPerSec);
+				targetTime = Math.min(total, Math.max(0, snapped.value));
+				setSnapPct(snapped.snappedTo !== null ? (snapped.snappedTo / total) * 100 : null);
+			} else if (options?.snap === false) {
+				setSnapPct(null);
+			}
+
+			const pct = total > 0 ? targetTime / total : 0;
 
 			// Direct DOM playhead update (0ms latency, zero React re-render overhead)
 			if (playheadElRef.current) {
@@ -988,7 +1192,7 @@ export function V4Timeline({
 				});
 			}
 		},
-		[setCurrentTime, total],
+		[allEffectPills, clips, pxPerSec, setCurrentTime, total],
 	);
 
 	// Mousedown anywhere on the empty timeline (ruler, lanes background, or
@@ -1017,9 +1221,11 @@ export function V4Timeline({
 			// Sonde de fluidité (diagnostic) : marque la fenêtre de drag pour que les
 			// intervalles rAF mesurés pendant le scrub soient comptés à part.
 			setUiProbeScrubbing(true);
-			const move = (ev: PointerEvent) => seekToClientX(ev.clientX);
+			const move = (ev: PointerEvent) =>
+				seekToClientX(ev.clientX, false, { snap: snapEnabled && !ev.altKey });
 			const up = () => {
 				setUiProbeScrubbing(false);
+				setSnapPct(null);
 				window.removeEventListener("pointermove", move);
 				window.removeEventListener("pointerup", up);
 				if (rafSeekRef.current !== 0) {
@@ -1035,7 +1241,90 @@ export function V4Timeline({
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
 		},
-		[seekToClientX, tl, setCurrentTime, showLanes, splitMode],
+		[seekToClientX, tl, setCurrentTime, showLanes, snapEnabled, splitMode],
+	);
+
+	// Pointer-down on the tracks surface (including empty lane background):
+	// - Dragging past MARQUEE_THRESHOLD_PX draws a rubber-band marquee box and
+	//   selects every effect pill intersecting it (Shift+drag adds to selection).
+	// - A stationary click on empty space outside lanes clears selection and seeks;
+	//   a stationary click inside a lane falls through to the lane's own onClick.
+	const startTracksPointer = useCallback(
+		(e: ReactPointerEvent) => {
+			if (e.button !== 0) return;
+			if (splitMode || !showLanes) return;
+			const target = e.target as HTMLElement;
+			if (target.closest("[data-clip-id]") || target.closest(`.${styles.lanePill}`)) return;
+			const tracksEl = tracksRef.current;
+			if (!tracksEl) return;
+
+			const startedInLane = Boolean(target.closest(`.${styles.tlLane}`));
+			const startClientX = e.clientX;
+			const startClientY = e.clientY;
+			const additive = e.shiftKey;
+			let active = false;
+
+			const updateMarquee = (curClientX: number, curClientY: number) => {
+				const rect = tracksEl.getBoundingClientRect();
+				const x1 = Math.min(startClientX, curClientX);
+				const x2 = Math.max(startClientX, curClientX);
+				const y1 = Math.min(startClientY, curClientY);
+				const y2 = Math.max(startClientY, curClientY);
+
+				setMarqueeBox({
+					left: x1 - rect.left + tracksEl.scrollLeft,
+					top: y1 - rect.top + tracksEl.scrollTop,
+					width: Math.max(1, x2 - x1),
+					height: Math.max(1, y2 - y1),
+				});
+
+				const pillEls = tracksEl.querySelectorAll<HTMLElement>("[data-pill-id][data-pill-kind]");
+				const matched: Array<{ kind: LanePill["kind"]; id: string }> = [];
+				for (const pillEl of pillEls) {
+					const pr = pillEl.getBoundingClientRect();
+					if (pr.width <= 0 || pr.height <= 0) continue;
+					const intersects = pr.right >= x1 && pr.left <= x2 && pr.bottom >= y1 && pr.top <= y2;
+					if (!intersects) continue;
+					const id = pillEl.dataset.pillId;
+					const kind = pillEl.dataset.pillKind as LanePill["kind"] | undefined;
+					if (id && kind) matched.push({ kind, id });
+				}
+				tl.selectRegions(matched, { additive });
+			};
+
+			const move = (ev: PointerEvent) => {
+				if (!active) {
+					if (
+						Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < MARQUEE_THRESHOLD_PX
+					) {
+						return;
+					}
+					active = true;
+				}
+				updateMarquee(ev.clientX, ev.clientY);
+			};
+
+			const up = () => {
+				window.removeEventListener("pointermove", move);
+				window.removeEventListener("pointerup", up);
+				if (active) {
+					setMarqueeBox(null);
+					suppressNextLaneClickRef.current = true;
+					window.setTimeout(() => {
+						suppressNextLaneClickRef.current = false;
+					}, 0);
+					return;
+				}
+				if (!startedInLane) {
+					tl.clearSelection();
+					seekToClientX(startClientX, true);
+				}
+			};
+
+			window.addEventListener("pointermove", move);
+			window.addEventListener("pointerup", up);
+		},
+		[seekToClientX, showLanes, splitMode, tl],
 	);
 
 	const [activePillDrag, setActivePillDrag] = useState<{
@@ -1075,35 +1364,19 @@ export function V4Timeline({
 			// to `setTrimEntries` as `dropIds` so a shrinking span deletes the entries
 			// it no longer needs.
 			const trimOwned: string[] = [...pill.sourceIds];
-			// Snap targets: clip boundaries + timeline ends. Within PILL_SNAP_PX of
-			// one on screen, an edge snaps and a vertical guide is shown.
-			// The radius is in PIXELS: as a fraction of total (it was 1.2%) it was a
-			// 21-second magnet on a 30-minute project, so a pill dragged anywhere near
-			// a junction jumped to it however far you zoomed in to place it precisely.
-			const snapTargets = [
-				0,
-				total,
-				...clips.map((c) => c.timelineStartSec),
-				...clips.map((c) => c.timelineEndSec),
-			];
-			// 0 = no snapping at all while the panel is unmeasured (first paint):
-			// better to drop the edge exactly where it was released than to move it
-			// by a radius computed from a width we do not have.
+			// Snap targets: timeline ends, clip boundaries, all other effect pill edges,
+			// and the playhead. Radius is in screen px so snapping feels identical at any zoom.
+			const snapTargets = collectSnapTargets({
+				totalSec: total,
+				clips,
+				pills: allEffectPills,
+				playheadSec: useProjectStore.getState().currentTimeSec,
+				includePlayhead: true,
+				excludePillId: pill.id,
+			});
+			// 0 = no snapping while the panel is unmeasured (first paint).
 			const snapThresh = pxPerSec > 0 ? PILL_SNAP_PX / pxPerSec : 0;
 			let pendingSnapPct: number | null = null;
-			const snap = (v: number): number => {
-				let best = v;
-				let bestD = snapThresh;
-				for (const t of snapTargets) {
-					const d = Math.abs(t - v);
-					if (d < bestD) {
-						bestD = d;
-						best = t;
-					}
-				}
-				pendingSnapPct = best === v ? null : (best / total) * 100;
-				return best;
-			};
 			const apply = async (start: number, end: number): Promise<void> => {
 				const s = Math.max(0, Math.min(end - MIN_REGION_SEC, start));
 				const en = Math.min(total, Math.max(s + MIN_REGION_SEC, end));
@@ -1114,6 +1387,7 @@ export function V4Timeline({
 				else if (pill.kind === "cameraFullscreen")
 					await tl.updateCameraFullscreenSpan(pill.id, s * 1000, en * 1000);
 				else if (pill.kind === "tilt3d") await tl.updateTilt3DSpan(pill.id, s * 1000, en * 1000);
+				else if (pill.kind === "mosaic") await tl.updateMosaicSpan(pill.id, s * 1000, en * 1000);
 				else {
 					// Trims are stored in source-time per asset but manipulated on the
 					// timeline like every other pill. Ventilate the new span across the
@@ -1145,17 +1419,24 @@ export function V4Timeline({
 			};
 			const move = (ev: PointerEvent) => {
 				const dxSec = ((ev.clientX - startX) / r.width) * total;
+				const activeThresh = snapEnabled && !ev.altKey ? snapThresh : 0;
 				let ns = pill.start;
 				let ne = pill.end;
 				if (dragMode === "move") {
-					ns = Math.max(0, Math.min(total - dur, snap(pill.start + dxSec)));
-					ne = ns + dur;
+					const snapped = snapSpanMove(pill.start + dxSec, dur, total, snapTargets, activeThresh);
+					ns = snapped.start;
+					ne = snapped.end;
+					pendingSnapPct = snapped.snappedTo !== null ? (snapped.snappedTo / total) * 100 : null;
 				} else if (dragMode === "l") {
-					ns = Math.max(0, Math.min(pill.end - MIN_REGION_SEC, snap(pill.start + dxSec)));
+					const snapped = snapPoint(pill.start + dxSec, snapTargets, activeThresh);
+					ns = Math.max(0, Math.min(pill.end - MIN_REGION_SEC, snapped.value));
 					ne = pill.end;
+					pendingSnapPct = snapped.snappedTo !== null ? (snapped.snappedTo / total) * 100 : null;
 				} else {
+					const snapped = snapPoint(pill.end + dxSec, snapTargets, activeThresh);
 					ns = pill.start;
-					ne = Math.min(total, Math.max(pill.start + MIN_REGION_SEC, snap(pill.end + dxSec)));
+					ne = Math.min(total, Math.max(pill.start + MIN_REGION_SEC, snapped.value));
+					pendingSnapPct = snapped.snappedTo !== null ? (snapped.snappedTo / total) * 100 : null;
 				}
 				const nextState = { id: pill.id, kind: pill.kind, start: ns, end: ne };
 				activePillDragRef.current = nextState;
@@ -1186,7 +1467,7 @@ export function V4Timeline({
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
 		},
-		[tl, total, clips, pxPerSec],
+		[allEffectPills, clips, pxPerSec, snapEnabled, tl, total],
 	);
 
 	const startNavDrag = useCallback(
@@ -1267,6 +1548,14 @@ export function V4Timeline({
 					const start = Math.max(0, Math.min(1 - nextWidth, cursorFrac - viewportPct * nextWidth));
 					return { start, end: start + nextWidth };
 				});
+				return;
+			}
+
+			// Allow native vertical scrolling when the timeline is not horizontally zoomed
+			// and lanes overflow vertically, so wheel navigation reaches stacked tracks.
+			const isVerticalGesture = Math.abs(e.deltaY) >= Math.abs(e.deltaX);
+			const isZoomedHorizontally = navStateRef.current.end - navStateRef.current.start < 1;
+			if (isVerticalGesture && !isZoomedHorizontally && el.scrollHeight > el.clientHeight) {
 				return;
 			}
 
@@ -1448,9 +1737,20 @@ export function V4Timeline({
 			if (splitMode) {
 				const pointerTimeSec = timelineTimeAtClientX(event.clientX);
 				if (pointerTimeSec === null) return;
+				let resolvedTimeSec = pointerTimeSec;
+				if (snapEnabled && !event.altKey && pxPerSec > 0) {
+					const targets = collectSnapTargets({
+						totalSec: total,
+						clips,
+						pills: allEffectPills,
+						playheadSec: useProjectStore.getState().currentTimeSec,
+						includePlayhead: true,
+					});
+					resolvedTimeSec = snapPoint(pointerTimeSec, targets, PILL_SNAP_PX / pxPerSec).value;
+				}
 				const cutTimeSec = Math.min(
 					clip.timelineEndSec - SPLIT_EDGE_GUARD_SEC,
-					Math.max(clip.timelineStartSec + SPLIT_EDGE_GUARD_SEC, pointerTimeSec),
+					Math.max(clip.timelineStartSec + SPLIT_EDGE_GUARD_SEC, resolvedTimeSec),
 				);
 				void tl.splitClip(clip.id, cutTimeSec);
 				return;
@@ -1461,7 +1761,7 @@ export function V4Timeline({
 			}
 			tl.selectClip(clip.id);
 		},
-		[splitMode, timelineTimeAtClientX, tl],
+		[allEffectPills, clips, pxPerSec, snapEnabled, splitMode, timelineTimeAtClientX, tl, total],
 	);
 	const handleClipDoubleClick = useCallback(
 		(event: ReactMouseEvent, clip: AxcutClip) => {
@@ -1820,6 +2120,36 @@ export function V4Timeline({
 						>
 							<Crosshair size={15} />
 						</button>
+						<button
+							type="button"
+							className={styles.tlToolBtn}
+							data-testid="timeline-snap-toggle"
+							aria-pressed={snapEnabled}
+							title={t(snapEnabled ? "toolbar.snapOn" : "toolbar.snapOff")}
+							aria-label={t(snapEnabled ? "toolbar.snapOn" : "toolbar.snapOff")}
+							onClick={toggleSnapEnabled}
+						>
+							<Magnet size={15} />
+						</button>
+						<button
+							type="button"
+							className={styles.tlToolBtn}
+							data-testid="timeline-effect-layout-toggle"
+							aria-pressed={effectLaneLayout === "stacked"}
+							title={t(
+								effectLaneLayout === "stacked"
+									? "toolbar.separateEffectLanes"
+									: "toolbar.stackEffectLanes",
+							)}
+							aria-label={t(
+								effectLaneLayout === "stacked"
+									? "toolbar.separateEffectLanes"
+									: "toolbar.stackEffectLanes",
+							)}
+							onClick={toggleEffectLaneLayout}
+						>
+							<Layers size={15} />
+						</button>
 					</div>
 				) : (
 					// Media is an ARRANGING surface: add, remove, reorder. Nothing here
@@ -1854,6 +2184,116 @@ export function V4Timeline({
 						onSeek={setCurrentTime}
 					/>
 				) : null}
+				{showLanes && tl.multiSelection.length > 1 ? (
+					<div className={styles.tlSelectionBar} data-testid="timeline-selection-bar">
+						<span>{t("toolbar.selectedCount", { count: tl.multiSelection.length })}</span>
+						<button
+							type="button"
+							className={styles.tlSelectionDeleteBtn}
+							data-testid="timeline-delete-selected"
+							title={t("toolbar.deleteSelected")}
+							aria-label={t("toolbar.deleteSelected")}
+							onClick={() => void tl.removeRegions(tl.multiSelection)}
+						>
+							<Trash2 size={11} />
+							<span>{t("toolbar.deleteSelected")}</span>
+						</button>
+						<button
+							type="button"
+							className={styles.tlSelectionClearBtn}
+							data-testid="timeline-clear-selected"
+							title={t("toolbar.clearSelection")}
+							aria-label={t("toolbar.clearSelection")}
+							onClick={() => tl.clearSelection()}
+						>
+							<X size={11} />
+						</button>
+					</div>
+				) : null}
+				{showLanes && (effectLaneLayout === "stacked" || !showTiltLane || !showMosaicLane) ? (
+					<div className={styles.tlLaneDock} data-testid="timeline-lane-dock">
+						{effectLaneLayout === "stacked" ? (
+							<>
+								<button
+									type="button"
+									className={`${styles.tlLaneChip} ${styles.tlLaneChipZoom}`}
+									data-testid="timeline-quick-add-zoom"
+									onClick={() =>
+										void tl.addZoom(CLICK_ZOOM_DURATION_SEC, clampedPlayheadStartSec())
+									}
+								>
+									<Plus size={11} />
+									<ZoomIn size={11} />
+									<span>{t("labels.zoom")}</span>
+								</button>
+								<button
+									type="button"
+									className={`${styles.tlLaneChip} ${styles.tlLaneChipTilt}`}
+									data-testid="timeline-quick-add-tilt3d"
+									onClick={() =>
+										void tl.addTilt3D(CLICK_ZOOM_DURATION_SEC, clampedPlayheadStartSec())
+									}
+								>
+									<Plus size={11} />
+									<Box size={11} />
+									<span>{t("labels.tilt3D")}</span>
+								</button>
+								<button
+									type="button"
+									className={`${styles.tlLaneChip} ${styles.tlLaneChipMosaic}${
+										mosaicDropOver ? ` ${styles.tlLaneChipDropActive}` : ""
+									}`}
+									data-testid="timeline-quick-add-mosaic"
+									onDragOver={handleMosaicDragOver}
+									onDragLeave={handleMosaicDragLeave}
+									onDrop={(event) => handleMosaicDrop(event, true)}
+									onClick={() =>
+										void tl.addMosaic(CLICK_ZOOM_DURATION_SEC, clampedPlayheadStartSec())
+									}
+								>
+									<Plus size={11} />
+									<Grid3x3 size={11} />
+									<span>{t("labels.mosaicPixelate")}</span>
+								</button>
+							</>
+						) : (
+							<>
+								{!showTiltLane ? (
+									<button
+										type="button"
+										className={`${styles.tlLaneChip} ${styles.tlLaneChipTilt}`}
+										data-testid="timeline-expand-tilt3d-lane"
+										onClick={() => setExpandedSeparatedLanes((prev) => ({ ...prev, tilt3d: true }))}
+									>
+										<Plus size={11} />
+										<Box size={11} />
+										<span>{t("labels.tilt3D")}</span>
+									</button>
+								) : null}
+								{!showMosaicLane ? (
+									<button
+										type="button"
+										className={`${styles.tlLaneChip} ${styles.tlLaneChipMosaic}${
+											mosaicDropOver ? ` ${styles.tlLaneChipDropActive}` : ""
+										}`}
+										data-testid="timeline-expand-mosaic-lane"
+										onDragOver={handleMosaicDragOver}
+										onDragLeave={handleMosaicDragLeave}
+										onDrop={(event) => {
+											setExpandedSeparatedLanes((prev) => ({ ...prev, mosaic: true }));
+											handleMosaicDrop(event, true);
+										}}
+										onClick={() => setExpandedSeparatedLanes((prev) => ({ ...prev, mosaic: true }))}
+									>
+										<Plus size={11} />
+										<Grid3x3 size={11} />
+										<span>{t("labels.mosaicPixelate")}</span>
+									</button>
+								) : null}
+							</>
+						)}
+					</div>
+				) : null}
 			</div>
 
 			{/* Ruler + tracks share one relative wrapper so a single playhead overlay
@@ -1862,8 +2302,8 @@ export function V4Timeline({
 			    three canvases the same width). */}
 			<div
 				className={styles.tlBody}
-				onPointerEnter={(event) => updatePointerGuide(event.clientX)}
-				onPointerMove={(event) => updatePointerGuide(event.clientX)}
+				onPointerEnter={(event) => updatePointerGuide(event.clientX, event.altKey)}
+				onPointerMove={(event) => updatePointerGuide(event.clientX, event.altKey)}
 				onPointerLeave={clearPointerGuide}
 			>
 				{/* Fixed ruler header: the ruler ticks stay pinned right below the toolbar
@@ -1887,7 +2327,7 @@ export function V4Timeline({
 					</div>
 				</div>
 
-				<div ref={tracksRef} className={styles.tlTracks} onPointerDown={startScrub}>
+				<div ref={tracksRef} className={styles.tlTracks} onPointerDown={startTracksPointer}>
 					<div ref={canvasRef} className={styles.tlCanvas} style={canvasStyle}>
 						{snapPct !== null ? (
 							<div aria-hidden className={styles.tlSnapGuide} style={{ left: `${snapPct}%` }} />
@@ -1986,44 +2426,115 @@ export function V4Timeline({
 							) : null}
 						</div>
 						{showLanes ? (
-							<>
-								<div
-									className={styles.tlLane}
-									onPointerDown={(event) => event.stopPropagation()}
-									onClick={(event) => {
-										if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
-										const clickedSec = timelineTimeAtClientX(event.clientX);
-										if (clickedSec === null) return;
-										// Keep the full second inside the timeline when clicking near its end.
-										const startSec = Math.min(
-											clickedSec,
-											Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
-										);
-										void tl.addZoom(CLICK_ZOOM_DURATION_SEC, startSec);
-									}}
-								>
-									{renderPills(zoomPills, zoomPillBySourceId, t("hints.clickZoom"))}
-								</div>
-								<div
-									className={styles.tlLane}
-									data-testid="timeline-tilt3d-lane"
-									onPointerDown={(event) => event.stopPropagation()}
-									onClick={(event) => {
-										if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
-										const clickedSec = timelineTimeAtClientX(event.clientX);
-										if (clickedSec === null) return;
-										const startSec = Math.min(
-											clickedSec,
-											Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
-										);
-										void tl.addTilt3D(CLICK_ZOOM_DURATION_SEC, startSec);
-									}}
-								>
-									{renderPills(tiltPills, tiltPillBySourceId, t("hints.clickTilt3D"))}
-								</div>
-							</>
+							effectLaneLayout === "stacked" ? (
+								stackedEffectRows.map((row, rowIndex) => (
+									<div
+										key={`effect-row-${rowIndex}`}
+										className={`${styles.tlLane}${
+											rowIndex === 0 && mosaicDropOver ? ` ${styles.laneDropActive}` : ""
+										}`}
+										data-testid={`timeline-effect-lane-${rowIndex}`}
+										onDragOver={handleMosaicDragOver}
+										onDragLeave={handleMosaicDragLeave}
+										onDrop={(event) => handleMosaicDrop(event)}
+										onClick={(event) => {
+											if (suppressNextLaneClickRef.current) return;
+											if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
+											const clickedSec = timelineTimeAtClientX(event.clientX);
+											if (clickedSec === null) return;
+											// Keep the full second inside the timeline when clicking near its end.
+											const startSec = Math.min(
+												clickedSec,
+												Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
+											);
+											void tl.addZoom(CLICK_ZOOM_DURATION_SEC, startSec);
+										}}
+									>
+										{renderPills(
+											row.pills,
+											row.pillBySourceId,
+											!hasAnyEffects && rowIndex === 0 ? t("hints.clickEffects") : "",
+										)}
+									</div>
+								))
+							) : (
+								<>
+									<div
+										className={styles.tlLane}
+										data-testid="timeline-zoom-lane"
+										onClick={(event) => {
+											if (suppressNextLaneClickRef.current) return;
+											if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
+											const clickedSec = timelineTimeAtClientX(event.clientX);
+											if (clickedSec === null) return;
+											// Keep the full second inside the timeline when clicking near its end.
+											const startSec = Math.min(
+												clickedSec,
+												Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
+											);
+											void tl.addZoom(CLICK_ZOOM_DURATION_SEC, startSec);
+										}}
+									>
+										{renderPills(zoomPills, zoomPillBySourceId, t("hints.clickZoom"))}
+									</div>
+									{showTiltLane ? (
+										<div
+											className={styles.tlLane}
+											data-testid="timeline-tilt3d-lane"
+											onClick={(event) => {
+												if (suppressNextLaneClickRef.current) return;
+												if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
+												const clickedSec = timelineTimeAtClientX(event.clientX);
+												if (clickedSec === null) return;
+												const startSec = Math.min(
+													clickedSec,
+													Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
+												);
+												void tl.addTilt3D(CLICK_ZOOM_DURATION_SEC, startSec);
+											}}
+										>
+											{renderPills(tiltPills, tiltPillBySourceId, t("hints.clickTilt3D"))}
+										</div>
+									) : null}
+									{showMosaicLane ? (
+										<div
+											className={`${styles.tlLane}${mosaicDropOver ? ` ${styles.laneDropActive}` : ""}`}
+											data-testid="timeline-mosaic-lane"
+											onDragOver={handleMosaicDragOver}
+											onDragLeave={handleMosaicDragLeave}
+											onDrop={(event) => handleMosaicDrop(event)}
+											onClick={(event) => {
+												if (suppressNextLaneClickRef.current) return;
+												if ((event.target as HTMLElement).closest(`.${styles.lanePill}`)) return;
+												const clickedSec = timelineTimeAtClientX(event.clientX);
+												if (clickedSec === null) return;
+												const startSec = Math.min(
+													clickedSec,
+													Math.max(0, total - CLICK_ZOOM_DURATION_SEC),
+												);
+												void tl.addMosaic(CLICK_ZOOM_DURATION_SEC, startSec);
+											}}
+										>
+											{renderPills(mosaicPills, mosaicPillBySourceId, t("hints.clickMosaic"))}
+										</div>
+									) : null}
+								</>
+							)
 						) : null}
 					</div>
+					{marqueeBox ? (
+						<div
+							aria-hidden
+							data-testid="timeline-marquee-box"
+							className={styles.tlMarqueeBox}
+							style={{
+								left: marqueeBox.left,
+								top: marqueeBox.top,
+								width: marqueeBox.width,
+								height: marqueeBox.height,
+							}}
+						/>
+					) : null}
 				</div>
 
 				{/* Single playhead overlay spanning the ruler + tracks: fixed vertically

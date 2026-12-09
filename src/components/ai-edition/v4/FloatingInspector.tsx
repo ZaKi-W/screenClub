@@ -4,6 +4,8 @@ import {
 	Captions as CaptionsIcon,
 	ChevronRight,
 	FileText,
+	Grid3x3,
+	GripVertical,
 	Layout as LayoutIcon,
 	Maximize2,
 	MousePointer2,
@@ -43,6 +45,16 @@ import {
 } from "@/lib/ai-edition/store/useEditorSettings";
 import type { useTimeline } from "@/lib/ai-edition/store/useTimeline";
 import {
+	MOSAIC_BORDER_RADIUS_BOUNDS,
+	MOSAIC_DRAG_MIME,
+	MOSAIC_INTENSITY_BOUNDS,
+	MOSAIC_MIN_SIZE_PCT,
+	MOSAIC_SHAPES,
+	MOSAIC_STYLES,
+	type MosaicConfig,
+	type MosaicStyle,
+} from "@/lib/ai-edition/timeline/mosaic";
+import {
 	TILT_3D_ANGLE_BOUNDS,
 	TILT_3D_PRESET_ORDER,
 	TILT_3D_PRESETS,
@@ -75,6 +87,7 @@ export type Facet =
 	| "cursor"
 	| "animation"
 	| "tilt3d"
+	| "mosaic"
 	| "captions"
 	| "transcript";
 
@@ -84,6 +97,7 @@ const FACETS: Array<{ id: Facet; labelKey: string; icon: typeof SlidersHorizonta
 	{ id: "cursor", labelKey: "cursor.title", icon: MousePointer2 },
 	{ id: "animation", labelKey: "animation.title", icon: Activity },
 	{ id: "tilt3d", labelKey: "tilt3d.title", icon: Box },
+	{ id: "mosaic", labelKey: "mosaic.title", icon: Grid3x3 },
 	...(TRANSCRIPTION_FEATURE_ENABLED
 		? [
 				{ id: "captions" as const, labelKey: "facets.captions", icon: CaptionsIcon },
@@ -915,6 +929,41 @@ function SelectionPane({ tl, onClose }: { tl: TimelineApi; onClose: () => void }
 		);
 	}
 
+	if (selection.kind === "mosaic") {
+		const region = tl.mosaicRegions.find((r) => r.id === selection.id);
+		if (!region) return null;
+		return (
+			<div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+				{paneHeader(<Grid3x3 size={15} />, ts("mosaic.title"), onClose, tc("actions.close"))}
+				<div style={bodyStyle}>
+					<MosaicEditor
+						config={{
+							x: region.x,
+							y: region.y,
+							width: region.width,
+							height: region.height,
+							style: region.style,
+							shape: region.shape,
+							intensity: region.intensity,
+							borderRadius: region.borderRadius,
+							color: region.color,
+							followZoom: region.followZoom ?? true,
+						}}
+						onChangeLive={(patch) => tl.updateMosaicLive(region.id, patch)}
+						onCommit={(patch) => {
+							if (patch) void tl.updateMosaic(region.id, patch);
+							else void tl.commitMosaic();
+						}}
+					/>
+					<button type="button" onClick={deleteAndClose} style={deleteBtnStyle}>
+						<Trash2 size={14} />
+						{te("inspector.deleteRegion")}
+					</button>
+				</div>
+			</div>
+		);
+	}
+
 	if (selection.kind === "cameraFullscreen") {
 		const region = tl.cameraFullscreenRegions.find((c) => c.id === selection.id);
 		if (!region) return null;
@@ -1254,6 +1303,7 @@ function FacetBody({
 	if (facet === "cursor") return wrap(collapse, <CursorPane />);
 	if (facet === "animation") return wrap(collapse, <AnimationPane />);
 	if (facet === "tilt3d") return wrap(collapse, <Tilt3DFacetPane tl={tl} />);
+	if (facet === "mosaic") return wrap(collapse, <MosaicFacetPane tl={tl} />);
 	if (facet === "transcript") return wrap(collapse, <TranscriptPane {...transcriptProps} />);
 	return wrap(collapse, <CaptionsPane />);
 }
@@ -1263,6 +1313,339 @@ function wrap(collapse: React.ReactNode, body: React.ReactNode) {
 		<div style={{ position: "relative", display: "flex", flexDirection: "column", minHeight: 0 }}>
 			{collapse}
 			{body}
+		</div>
+	);
+}
+
+function MosaicEditor({
+	config,
+	onChangeLive,
+	onCommit,
+}: {
+	config: MosaicConfig;
+	onChangeLive: (patch: Partial<MosaicConfig>) => void;
+	onCommit: (patch?: Partial<MosaicConfig>) => void;
+}) {
+	const ts = useScopedT("settings");
+
+	return (
+		<>
+			<div>
+				<div
+					style={{
+						fontSize: 11,
+						fontWeight: 600,
+						color: "var(--muted)",
+						marginBottom: 8,
+						letterSpacing: "0.02em",
+					}}
+				>
+					{ts("mosaic.style")}
+				</div>
+				<div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+					{MOSAIC_STYLES.map((styleId) => {
+						const active = config.style === styleId;
+						return (
+							<button
+								key={styleId}
+								type="button"
+								onClick={() => onCommit({ style: styleId })}
+								style={{
+									padding: "7px 6px",
+									borderRadius: 8,
+									border: active
+										? "1px solid rgba(245, 158, 11, 0.7)"
+										: "1px solid var(--border-subtle)",
+									background: active ? "rgba(245, 158, 11, 0.16)" : "var(--surface-1)",
+									color: active ? "var(--text)" : "var(--muted)",
+									fontSize: 11.5,
+									fontWeight: 600,
+									cursor: "pointer",
+									whiteSpace: "nowrap",
+								}}
+							>
+								{ts(`mosaic.styles.${styleId}`)}
+							</button>
+						);
+					})}
+				</div>
+			</div>
+
+			<div>
+				<div
+					style={{
+						fontSize: 11,
+						fontWeight: 600,
+						color: "var(--muted)",
+						marginBottom: 8,
+						letterSpacing: "0.02em",
+					}}
+				>
+					{ts("mosaic.shape")}
+				</div>
+				<div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+					{MOSAIC_SHAPES.map((shapeId) => {
+						const active = config.shape === shapeId;
+						return (
+							<button
+								key={shapeId}
+								type="button"
+								onClick={() => onCommit({ shape: shapeId })}
+								style={{
+									padding: "7px 6px",
+									borderRadius: 8,
+									border: active
+										? "1px solid rgba(245, 158, 11, 0.7)"
+										: "1px solid var(--border-subtle)",
+									background: active ? "rgba(245, 158, 11, 0.16)" : "var(--surface-1)",
+									color: active ? "var(--text)" : "var(--muted)",
+									fontSize: 11.5,
+									fontWeight: 600,
+									cursor: "pointer",
+									whiteSpace: "nowrap",
+								}}
+							>
+								{ts(`mosaic.shapes.${shapeId}`)}
+							</button>
+						);
+					})}
+				</div>
+			</div>
+
+			<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+				<span style={{ fontSize: 12, color: "var(--muted)" }}>{ts("mosaic.followZoom")}</span>
+				<Toggle
+					checked={config.followZoom !== false}
+					onChange={(checked) => onCommit({ followZoom: checked })}
+				/>
+			</div>
+
+			{config.style !== "solid" ? (
+				<SliderCell
+					label={config.style === "pixelate" ? ts("mosaic.blockSize") : ts("mosaic.blurRadius")}
+					value={config.intensity}
+					min={MOSAIC_INTENSITY_BOUNDS.min}
+					max={MOSAIC_INTENSITY_BOUNDS.max}
+					step={1}
+					suffix="px"
+					onChange={(value) => onChangeLive({ intensity: value })}
+					onCommit={() => onCommit()}
+				/>
+			) : (
+				<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+					<span style={{ fontSize: 12, color: "var(--muted)" }}>{ts("mosaic.color")}</span>
+					<ColorField
+						label={ts("mosaic.color")}
+						value={config.color}
+						onChange={(color) => onChangeLive({ color })}
+						onCommit={() => onCommit()}
+					/>
+				</div>
+			)}
+
+			{config.shape === "rounded" ? (
+				<SliderCell
+					label={ts("mosaic.borderRadius")}
+					value={config.borderRadius}
+					min={MOSAIC_BORDER_RADIUS_BOUNDS.min}
+					max={MOSAIC_BORDER_RADIUS_BOUNDS.max}
+					step={1}
+					suffix="px"
+					onChange={(value) => onChangeLive({ borderRadius: value })}
+					onCommit={() => onCommit()}
+				/>
+			) : null}
+
+			<SliderCell
+				label={ts("mosaic.width")}
+				value={config.width}
+				min={MOSAIC_MIN_SIZE_PCT}
+				max={100}
+				step={0.5}
+				decimals={0}
+				suffix="%"
+				onChange={(value) => onChangeLive({ width: value })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("mosaic.height")}
+				value={config.height}
+				min={MOSAIC_MIN_SIZE_PCT}
+				max={100}
+				step={0.5}
+				decimals={0}
+				suffix="%"
+				onChange={(value) => onChangeLive({ height: value })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("mosaic.positionX")}
+				value={config.x}
+				min={0}
+				max={Math.max(0, Math.round((100 - config.width) * 10) / 10)}
+				step={0.5}
+				decimals={0}
+				suffix="%"
+				onChange={(value) => onChangeLive({ x: value })}
+				onCommit={() => onCommit()}
+			/>
+			<SliderCell
+				label={ts("mosaic.positionY")}
+				value={config.y}
+				min={0}
+				max={Math.max(0, Math.round((100 - config.height) * 10) / 10)}
+				step={0.5}
+				decimals={0}
+				suffix="%"
+				onChange={(value) => onChangeLive({ y: value })}
+				onCommit={() => onCommit()}
+			/>
+		</>
+	);
+}
+
+function MosaicStylePreviewSwatch({ styleId }: { styleId: MosaicStyle }) {
+	if (styleId === "pixelate") {
+		return (
+			<div
+				style={{
+					width: 32,
+					height: 22,
+					borderRadius: 5,
+					backgroundImage:
+						"repeating-conic-gradient(rgba(245, 158, 11, 0.55) 0% 25%, rgba(255, 255, 255, 0.16) 0% 50%)",
+					backgroundSize: "8px 8px",
+					border: "1px solid rgba(245, 158, 11, 0.45)",
+					flexShrink: 0,
+				}}
+			/>
+		);
+	}
+	if (styleId === "blur") {
+		return (
+			<div
+				style={{
+					width: 32,
+					height: 22,
+					borderRadius: 5,
+					background:
+						"radial-gradient(circle at 30% 40%, rgba(245, 158, 11, 0.5), rgba(56, 189, 248, 0.25))",
+					filter: "blur(0.5px)",
+					border: "1px solid rgba(255, 255, 255, 0.22)",
+					flexShrink: 0,
+				}}
+			/>
+		);
+	}
+	return (
+		<div
+			style={{
+				width: 32,
+				height: 22,
+				borderRadius: 5,
+				background: "#111827",
+				border: "1px solid rgba(255, 255, 255, 0.22)",
+				flexShrink: 0,
+			}}
+		/>
+	);
+}
+
+function MosaicFacetPane({ tl }: { tl: TimelineApi }) {
+	const ts = useScopedT("settings");
+
+	return (
+		<div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+			<div
+				style={{
+					display: "flex",
+					alignItems: "center",
+					gap: 8,
+					padding: "13px 44px 12px 16px",
+					borderBottom: "1px solid var(--border-subtle)",
+				}}
+			>
+				<Grid3x3 size={15} />
+				<span style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>
+					{ts("mosaic.title")}
+				</span>
+			</div>
+			<div
+				style={{
+					padding: "14px 16px 18px",
+					display: "flex",
+					flexDirection: "column",
+					gap: 14,
+					overflowY: "auto",
+				}}
+			>
+				<p
+					style={{
+						margin: 0,
+						fontSize: 12,
+						lineHeight: 1.5,
+						color: "var(--muted)",
+					}}
+				>
+					{ts("mosaic.description")}
+				</p>
+
+				<div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+					{MOSAIC_STYLES.map((styleId) => (
+						<div
+							key={styleId}
+							draggable
+							onDragStart={(e) => {
+								e.dataTransfer.setData(MOSAIC_DRAG_MIME, styleId);
+								e.dataTransfer.effectAllowed = "copy";
+							}}
+							onClick={() => void tl.addMosaic(undefined, undefined, { style: styleId })}
+							style={{
+								display: "flex",
+								alignItems: "center",
+								gap: 10,
+								padding: "9px 10px",
+								borderRadius: 10,
+								border: "1px solid var(--border-subtle)",
+								background: "var(--surface-1)",
+								cursor: "grab",
+							}}
+						>
+							<GripVertical size={13} style={{ color: "var(--muted)", flexShrink: 0 }} />
+							<MosaicStylePreviewSwatch styleId={styleId} />
+							<div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+								<span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--text)" }}>
+									{ts(`mosaic.styles.${styleId}`)}
+								</span>
+								<span style={{ fontSize: 11, color: "var(--muted)" }}>{ts("mosaic.dragHint")}</span>
+							</div>
+						</div>
+					))}
+				</div>
+
+				<button
+					type="button"
+					onClick={() => void tl.addMosaic()}
+					style={{
+						display: "flex",
+						alignItems: "center",
+						justifyContent: "center",
+						gap: 6,
+						width: "100%",
+						padding: "9px 12px",
+						borderRadius: 10,
+						border: "1px solid rgba(245, 158, 11, 0.55)",
+						background: "rgba(245, 158, 11, 0.16)",
+						color: "var(--text)",
+						fontSize: 12.5,
+						fontWeight: 600,
+						cursor: "pointer",
+					}}
+				>
+					<Plus size={14} />
+					{ts("mosaic.addAtPlayhead")}
+				</button>
+			</div>
 		</div>
 	);
 }

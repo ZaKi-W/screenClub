@@ -16,7 +16,9 @@
 		"pressAnnotation": "Press A to add annotation",
 		"pressSpeed": "Press S to add speed",
 		"pressCameraFullscreen": "Press C to add a Full Camera segment",
-		"clickTilt3D": "Click to add 3D tilt"
+		"clickTilt3D": "Click to add 3D tilt",
+		"clickMosaic": "Click or drop here to add a mosaic",
+		"clickEffects": "Click to add zoom or drop a mosaic here"
 	},
 	"labels": {
 		"pan": "Pan",
@@ -30,7 +32,11 @@
 		"imageItem": "Image",
 		"emptyText": "Empty text",
 		"cameraFullscreen": "Full Camera",
-		"cameraFullscreenItem": "Full Camera {{index}}"
+		"cameraFullscreenItem": "Full Camera {{index}}",
+		"mosaicPixelate": "Mosaic",
+		"mosaicBlur": "Blur",
+		"mosaicSolid": "Solid",
+		"tilt3D": "3D Tilt"
 	},
 	"emptyState": {
 		"noVideo": "No Video Loaded",
@@ -88,6 +94,13 @@
 		"smartCutsNeedsTranscript": "Needs a transcript",
 		"smartCutsNoAudio": "This media has no audio",
 		"smartCutsNoSpeech": "No speech detected",
-		"smartCutsFailed": "Transcription failed — retry it from Media"
+		"smartCutsFailed": "Transcription failed — retry it from Media",
+		"stackEffectLanes": "Compact effect lanes (auto-stack)",
+		"separateEffectLanes": "Separate effect lanes by type",
+		"selectedCount": "{{count}} selected",
+		"deleteSelected": "Delete",
+		"clearSelection": "Clear selection",
+		"snapOn": "Magnetic snapping on (N) — hold Alt while dragging to bypass",
+		"snapOff": "Magnetic snapping off (N) — click to enable"
 	}
 }

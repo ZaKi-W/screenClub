@@ -53,7 +53,7 @@ export interface CaptionSettings {
 }
 
 export const DEFAULT_CAPTION_SETTINGS: CaptionSettings = {
-	enabled: false,
+	enabled: true,
 	language: null,
 	fontSize: 48,
 	fontFamily: "Inter",
