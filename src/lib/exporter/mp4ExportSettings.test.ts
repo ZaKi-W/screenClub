@@ -212,4 +212,40 @@ describe("calculatePresetMp4ExportSettings", () => {
 		expect(studio).toEqual({ width: 1920, height: 1080, bitrate: 30_000_000 });
 		expect(web).toEqual({ width: 1920, height: 1080, bitrate: 12_000_000 });
 	});
+
+	it("renders 2K (1440p) along the short side", () => {
+		expect(
+			calculatePresetMp4ExportSettings({
+				resolution: "1440p",
+				compression: "social",
+				fps: 60,
+				aspectRatioValue: 16 / 9,
+			}),
+		).toEqual({ width: 2560, height: 1440, bitrate: 35_600_000 });
+	});
+
+	it("matches source recording dimensions when resolution is source", () => {
+		const res = calculatePresetMp4ExportSettings({
+			resolution: "source",
+			compression: "social",
+			fps: 60,
+			aspectRatioValue: 2940 / 1912,
+			sourceWidth: 2940,
+			sourceHeight: 1912,
+		});
+		expect(res.width).toBe(2940);
+		expect(res.height).toBe(1912);
+		expect(res.bitrate).toBeGreaterThan(20_000_000);
+	});
+
+	it("falls back to 1080p for source when source dimensions are unavailable", () => {
+		expect(
+			calculatePresetMp4ExportSettings({
+				resolution: "source",
+				compression: "studio",
+				fps: 60,
+				aspectRatioValue: 16 / 9,
+			}),
+		).toEqual({ width: 1920, height: 1080, bitrate: 30_000_000 });
+	});
 });

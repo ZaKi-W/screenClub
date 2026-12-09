@@ -210,7 +210,9 @@
 		"exportedVideoOf": "video đã xuất trong",
 		"nothingToExport": "Không có gì để xuất — dòng thời gian trống.",
 		"cancelling": "Đang hủy…",
-		"exportCancelled": "Đã hủy xuất"
+		"exportCancelled": "Đã hủy xuất",
+		"resolutionOriginal": "Gốc",
+		"elapsedTime": "Hoàn tất trong {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "Đặt lại điểm lấy nét",

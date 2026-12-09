@@ -210,7 +210,9 @@
 		"exportedVideoOf": "분량의 영상을 내보냈습니다. 소요 시간:",
 		"nothingToExport": "내보낼 항목이 없습니다 — 타임라인이 비어 있습니다.",
 		"cancelling": "취소 중…",
-		"exportCancelled": "내보내기가 취소되었습니다"
+		"exportCancelled": "내보내기가 취소되었습니다",
+		"resolutionOriginal": "원본",
+		"elapsedTime": "내보내기 소요 시간 {{duration}}"
 	},
 	"inspector": {
 		"resetFocusPoint": "포커스 지점 재설정",

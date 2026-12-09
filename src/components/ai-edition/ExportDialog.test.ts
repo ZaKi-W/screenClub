@@ -12,7 +12,7 @@ import {
 } from "@/lib/ai-edition/schema";
 import { calculateSpeedAdjustedDurationSec } from "@/lib/ai-edition/timeline/speed";
 import { buildSceneDescription } from "@/native/sceneDescription";
-import { sanitizeExportFileName } from "./ExportDialog";
+import { formatElapsedDuration, sanitizeExportFileName } from "./ExportDialog";
 
 function asset(p: Partial<AxcutAsset> & Pick<AxcutAsset, "id">): AxcutAsset {
 	return {
@@ -305,5 +305,18 @@ describe("buildSceneDescription tilt3D export", () => {
 			translateX: 5,
 			translateY: -3,
 		});
+	});
+});
+
+describe("formatElapsedDuration", () => {
+	it("formats sub-minute durations to one decimal place", () => {
+		expect(formatElapsedDuration(0)).toBe("0.0s");
+		expect(formatElapsedDuration(4.84)).toBe("4.8s");
+		expect(formatElapsedDuration(59.4)).toBe("59.4s");
+	});
+
+	it("formats minute and hour durations cleanly", () => {
+		expect(formatElapsedDuration(72.3)).toBe("1m 12s");
+		expect(formatElapsedDuration(3665)).toBe("1h 1m 5s");
 	});
 });

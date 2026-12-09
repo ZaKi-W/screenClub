@@ -114,7 +114,9 @@ export function loadUserPreferences(): UserPreferences {
 		exportResolution:
 			raw.exportResolution === "720p" ||
 			raw.exportResolution === "1080p" ||
-			raw.exportResolution === "4k"
+			raw.exportResolution === "1440p" ||
+			raw.exportResolution === "4k" ||
+			raw.exportResolution === "source"
 				? (raw.exportResolution as ExportResolution)
 				: DEFAULT_PREFS.exportResolution,
 		exportCompression:
